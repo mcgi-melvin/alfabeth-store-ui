@@ -1,19 +1,20 @@
-import {defineStore} from "pinia";
-import {ref} from "vue";
+import { defineStore } from 'pinia'
+import { ref } from 'vue'
+import type { Product } from '@/core/types'
 
 export const useProduct = defineStore('useProduct', () => {
-    const
-        list = ref([]),
-        selectedItem = ref({}),
-        modal = ref({
-            settings: false
-        })
+  const selectedItem = ref<Product | null>(null),
+    modal = ref({ settings: false })
 
-    function toggleSettingsModal( item : object = {} ) {
-        modal.value.settings = !modal.value.settings
-        selectedItem.value = item
-        if( !modal.value.settings ) selectedItem.value = {}
-    }
+  function openSettings(item: Product) {
+    selectedItem.value = item
+    modal.value.settings = true
+  }
 
-    return { list, selectedItem, modal, toggleSettingsModal }
+  function closeSettings() {
+    modal.value.settings = false
+    selectedItem.value = null
+  }
+
+  return { selectedItem, modal, openSettings, closeSettings }
 })

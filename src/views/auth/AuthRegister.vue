@@ -1,97 +1,128 @@
 <script setup lang="ts">
-import InputGroup from 'primevue/inputgroup';
-import InputGroupAddOn from 'primevue/inputgroupaddon';
-import MailIcon from "@/assets/icons/MailIcon.vue";
-import UserIcon from "@/assets/icons/UserIcon.vue";
-import KeyIcon from "@/assets/icons/KeyIcon.vue";
-import {ref} from "vue";
-import axios from "axios";
-import {useToast} from "primevue/usetoast";
-import ApiService from "@/core/ApiService";
-import {useToastService} from "@/core/helpers";
+import { ref } from 'vue'
+import { useRouter } from 'vue-router'
+import ApiService, { getErrorMessage } from '@/core/ApiService'
+import { useToastService } from '@/core/helpers'
+import { useAuth } from '@/stores/auth'
+import type { User, UserSession } from '@/core/types'
 
-const form = ref({
-        email: null,
-        username: null,
-        first_name: null,
-        last_name: null,
-        password: null,
-        password_confirm: null,
-        role: "admin"
-    }),
-    isLoading = ref(false),
-    { showToast } = useToastService()
+const router = useRouter(),
+  auth = useAuth(),
+  { showToast } = useToastService(),
+  isLoading = ref(false),
+  error = ref(''),
+  form = ref({
+    email: '',
+    username: '',
+    first_name: '',
+    last_name: '',
+    password: '',
+    password_confirm: ''
+  })
 
 const formSubmit = async () => {
-    isLoading.value = true
+  error.value = ''
+  if (form.value.password !== form.value.password_confirm) {
+    error.value = "Passwords don't match"
+    return
+  }
+  isLoading.value = true
+  try {
+    const res = await ApiService.post<{ message: string }>('/auth/register', {
+      ...form.value,
+      role: 'admin'
+    })
+    showToast('success', 'Account created', res.data.message)
+    // Sign straight in and start onboarding (a new account has no shop yet)
     try {
-        const res = await ApiService.post('/auth/register', form.value)
-        if( res )
-            showToast("success", "Registration", res.data.message)
-    } catch (e) {
-        if( e instanceof Error )
-            showToast("error", "Registration Error", e.message)
-    } finally {
-        isLoading.value = false
+      const login = await ApiService.post<{ user: User & { session: UserSession } }>('/auth/login', {
+        username: form.value.username,
+        password: form.value.password
+      })
+      auth.login(login.data.user)
+      await router.push({ name: 'shop-create' })
+    } catch {
+      await router.push({ name: 'auth-login' })
     }
+  } catch (e) {
+    error.value = getErrorMessage(e, 'Could not create the account')
+  } finally {
+    isLoading.value = false
+  }
 }
 </script>
 
 <template>
-    <form @submit.prevent="formSubmit">
-        <div class="flex flex-col gap-4">
-            <input-group>
-                <input-group-add-on>
-                    <MailIcon class="w-[15px]" />
-                </input-group-add-on>
-                <InputText type="email" placeholder="Enter email address" v-model="form.email" required />
-            </input-group>
-            <input-group>
-                <input-group-add-on>
-                    <UserIcon class="w-[15px]" />
-                </input-group-add-on>
-                <InputText placeholder="Enter username" v-model="form.username" required />
-            </input-group>
+  <div>
+    <h1 class="text-2xl font-semibold tracking-tight">Create an account</h1>
+    <p class="mt-1 text-sm text-surface-500">Set up a login for the store register.</p>
 
-            <div class="flex gap-4">
-                <input-group>
-                    <input-group-add-on>
-                        <svg class="w-[12px]" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512">
-                            <path d="M64 32C28.7 32 0 60.7 0 96V256 448c0 17.7 14.3 32 32 32s32-14.3 32-32V288H224c17.7 0 32-14.3 32-32s-14.3-32-32-32H64V96H288c17.7 0 32-14.3 32-32s-14.3-32-32-32H64z"/>
-                        </svg>
-                    </input-group-add-on>
-                    <InputText placeholder="Enter first name" v-model="form.first_name" />
-                </input-group>
-                <input-group>
-                    <input-group-add-on>
-                        <svg class="w-[12px]" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512">
-                            <path d="M64 32c17.7 0 32 14.3 32 32V416H288c17.7 0 32 14.3 32 32s-14.3 32-32 32H64c-17.7 0-32-14.3-32-32V64c0-17.7 14.3-32 32-32z"/>
-                        </svg>
-                    </input-group-add-on>
-                    <InputText placeholder="Enter last name" v-model="form.last_name" />
-                </input-group>
-            </div>
+    <form class="mt-8 flex flex-col gap-4" @submit.prevent="formSubmit">
+      <Message v-if="error" severity="error" size="small" icon="pi pi-exclamation-circle">
+        {{ error }}
+      </Message>
 
-            <input-group>
-                <input-group-add-on>
-                    <KeyIcon class="w-[15px]" />
-                </input-group-add-on>
-                <Password placeholder="Enter password" toggle-mask v-model="form.password" required />
-            </input-group>
-            <input-group>
-                <input-group-add-on>
-                    <KeyIcon class="w-[15px]" />
-                </input-group-add-on>
-                <Password placeholder="Retype password" toggle-mask :feedback="false" v-model="form.password_confirm" />
-            </input-group>
-            <Button type="submit" class="justify-center gap-3">
-                <span>Sign Up</span>
-                <ProgressSpinner v-if="isLoading" class="w-[20px] h-[20px] mx-0" />
-            </Button>
+      <div class="grid grid-cols-2 gap-3">
+        <div class="flex flex-col gap-2">
+          <label for="first_name" class="text-sm font-medium">First name</label>
+          <InputText id="first_name" v-model="form.first_name" autocomplete="given-name" required fluid />
         </div>
+        <div class="flex flex-col gap-2">
+          <label for="last_name" class="text-sm font-medium">Last name</label>
+          <InputText id="last_name" v-model="form.last_name" autocomplete="family-name" required fluid />
+        </div>
+      </div>
+
+      <div class="flex flex-col gap-2">
+        <label for="email" class="text-sm font-medium">Email</label>
+        <IconField>
+          <InputIcon class="pi pi-envelope" />
+          <InputText id="email" v-model="form.email" type="email" autocomplete="email" required fluid />
+        </IconField>
+      </div>
+
+      <div class="flex flex-col gap-2">
+        <label for="reg_username" class="text-sm font-medium">Username</label>
+        <IconField>
+          <InputIcon class="pi pi-user" />
+          <InputText id="reg_username" v-model="form.username" autocomplete="username" maxlength="20" required fluid />
+        </IconField>
+      </div>
+
+      <div class="flex flex-col gap-2">
+        <label for="reg_password" class="text-sm font-medium">Password</label>
+        <Password
+          v-model="form.password"
+          input-id="reg_password"
+          autocomplete="new-password"
+          toggle-mask
+          required
+          fluid
+          prompt-label="At least 8 characters"
+        />
+      </div>
+
+      <div class="flex flex-col gap-2">
+        <label for="reg_password_confirm" class="text-sm font-medium">Confirm password</label>
+        <Password
+          v-model="form.password_confirm"
+          input-id="reg_password_confirm"
+          autocomplete="new-password"
+          toggle-mask
+          :feedback="false"
+          required
+          fluid
+        />
+      </div>
+
+      <Button type="submit" label="Create account" class="mt-2" :loading="isLoading" fluid />
     </form>
+
+    <p class="mt-8 text-center text-sm text-surface-500">
+      Already have an account?
+      <RouterLink :to="{ name: 'auth-login' }" class="font-medium text-primary hover:underline">
+        Sign in
+      </RouterLink>
+    </p>
+  </div>
 </template>
-
-<style scoped>
-
-</style>

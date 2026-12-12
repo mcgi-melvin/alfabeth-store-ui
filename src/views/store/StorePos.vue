@@ -1,264 +1,328 @@
 <script setup lang="ts">
-import StoreLayout from "@/views/layout/StoreLayout.vue";
-import {useStore} from "@/stores/store";
-import {computed, ref} from "vue";
-import {useConfirm} from "primevue/useconfirm";
-import {useToastService} from "@/core/helpers";
-import ModalAddToCart from "@/views/store/component/ModalAddToCart.vue";
-import ModalProductSettings from "@/views/store/component/ModalProductSettings.vue";
-import type {iNewItem} from "@/core/types";
-import ModalFinalizeTransaction from "@/views/store/component/ModalFinalizeTransaction.vue";
-import {useTransaction} from "@/stores/transaction";
-import ApiService from "@/core/ApiService";
-import {useProduct} from "@/stores/product";
+import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef } from 'vue'
+import { useConfirm } from 'primevue/useconfirm'
+import { getErrorMessage } from '@/core/ApiService'
+import { formatCurrency, productImageUrl, useToastService } from '@/core/helpers'
+import { ORDER_TYPE_LABELS } from '@/core/shopTypes'
+import { useStore } from '@/stores/store'
+import { useProduct } from '@/stores/product'
+import { useShop } from '@/stores/shop'
+import type { Product, ProductUnit, Transaction } from '@/core/types'
+import ProductCard from '@/views/store/component/ProductCard.vue'
+import CartPanel from '@/views/store/component/CartPanel.vue'
+import ModalAddToCart from '@/views/store/component/ModalAddToCart.vue'
+import ModalAddonStock from '@/views/store/component/ModalAddonStock.vue'
+import type { LineExtras } from '@/stores/store'
+import ModalProductSettings from '@/views/store/component/ModalProductSettings.vue'
+import ModalFinalizeTransaction from '@/views/store/component/ModalFinalizeTransaction.vue'
 
-const
-    confirm = useConfirm(),
-    { showToast } = useToastService(),
-    store = useStore(),
-    product = useProduct(),
-    transaction = useTransaction(),
-    modal = ref<string | any>({
-        productSettings: false,
-        addToCart: false,
-        finalizeTransaction: false,
-        selectedItem: {}
-    })
+const confirm = useConfirm(),
+  { showToast } = useToastService(),
+  store = useStore(),
+  product = useProduct(),
+  shop = useShop(),
+  searchInput = useTemplateRef<{ $el: HTMLInputElement }>('search'),
+  addToCart = ref<{ visible: boolean; item: Product | null; unit: ProductUnit | null }>({ visible: false, item: null, unit: null }),
+  addonStockOpen = ref(false),
+  finalized = ref<{ visible: boolean; transaction: Transaction | null }>({
+    visible: false,
+    transaction: null
+  }),
+  cartOpen = ref(false)
 
-store.getData()
+if (!store.loaded) store.getData()
 
-const products = computed(() => store.getFinalProductsData())
-
-const removeProduct = ( index : number ) => {
-    store.selectedProducts.splice(index, 1)
+const quickAdd = (item: Product, unit?: ProductUnit, quantity = 1, extras?: LineExtras) => {
+  if (!item.units.length) return
+  // Picked in the dialog: add as chosen
+  if (extras) {
+    if (unit) store.addItem(item, unit, quantity, extras)
+    return
+  }
+  // Products with add-ons always ask (size, sugar level …), starting from the scanned/chosen unit
+  if (item.modifier_groups?.length) {
+    addToCart.value = { visible: true, item, unit: unit ?? null }
+    return
+  }
+  // One way to sell it (or one was chosen): add straight away. Several, or sold by weight: ask.
+  if (unit) {
+    store.addItem(item, unit, quantity)
+    return
+  }
+  if (item.units.length === 1 && !Number(item.allow_decimal)) {
+    store.addItem(item, item.units[0]!)
+    return
+  }
+  addToCart.value = { visible: true, item, unit: null }
 }
 
-const removeAllProduct = () => {
-    confirm.require({
-        message: "Are you sure to delete all items",
-        header: "Confirmation",
-        acceptLabel: "Yes",
-        rejectProps: {
-            label: "No, thanks!",
-            severity: "secondary"
-        },
-        accept: () => {
-            store.selectedProducts = []
-            showToast("success", "Deleting Items", "All items deleted")
-        },
-    })
+/* ---------- Shaped by the kind of shop (see core/shopTypes.ts) ---------- */
+const profile = computed(() => store.profile)
+/** Scan-first shops get smaller cards so more fit on screen; everyone else gets roomy, tap-friendly ones */
+const gridClass = computed(() =>
+  profile.value.scanFirst
+    ? 'grid grid-cols-[repeat(auto-fill,minmax(130px,1fr))] xl:grid-cols-[repeat(auto-fill,minmax(140px,1fr))] gap-2'
+    : 'grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] xl:grid-cols-[repeat(auto-fill,minmax(160px,1fr))] gap-3'
+)
+const searchPlaceholder = computed(() => {
+  if (profile.value.scanFirst) return 'Scan a barcode or search products'
+  if (profile.value.services) return 'Search services and products'
+  return profile.value.showBarcodes ? 'Search products or scan a barcode' : 'Search products'
+})
+const itemWord = computed(() => (profile.value.services ? 'items' : 'products'))
+
+/** Quick row of best sellers: only on the full list, and once there are enough sales to mean something */
+const showTopSellers = computed(
+  () => !store.filter.keyword && !store.filter.category && store.topSellers.length >= 3 && store.products.length > 8
+)
+const soldOut = (item: Product) => !!Number(item.track_stock) && Number(item.stock) <= 0
+
+/** Add-on options any product on the register offers (for the sold-out switch) */
+const hasAddons = computed(() => store.products.some((p) => p.modifier_groups?.length))
+
+/** Enter in the search box adds an exact barcode match, so a barcode scanner works out of the box. */
+const onSearchEnter = () => {
+  const keyword = store.filter.keyword.trim()
+  if (!keyword) return
+  const scanned = store.findBarcode(keyword)
+  if (scanned) {
+    // A scanned barcode names the exact unit (the product's own barcode = its default unit)
+    if (Number(scanned.product.allow_decimal)) quickAdd(scanned.product)
+    else quickAdd(scanned.product, scanned.unit)
+    store.filter.keyword = ''
+    return
+  }
+  if (store.filteredProducts.length === 1) {
+    quickAdd(store.filteredProducts[0]!)
+    store.filter.keyword = ''
+  }
 }
 
-const getChange = computed(() => (store.paymentAmount ?? 0) - store.getTotalPrice())
-
-const finalize = () => {
-    confirm.require({
-        message: "Are you sure to finalize this transaction?",
-        header: "Confirmation",
-        acceptLabel: "Yes",
-        rejectProps: {
-            label: "Not yet!",
-            severity: "secondary"
-        },
-        async accept() {
-            const res = await ApiService.post(`/transaction`, { amount_paid: store.paymentAmount, products: store.selectedProducts })
-            if( res ) {
-                showToast("success", "Transaction", res.data.message)
-                openModal(res.data.transaction, 'finalizeTransaction')
-            }
-        },
-    })
+const checkout = () => {
+  const served = store.activeOrderType
+    ? [ORDER_TYPE_LABELS[store.activeOrderType], store.activeOrderType === 'dine_in' && store.tableNo ? `Table ${store.tableNo}` : '']
+        .filter(Boolean)
+        .join(', ') + '. '
+    : ''
+  confirm.require({
+    header: 'Complete sale?',
+    message: `${served}${store.discountHolders.length ? `Senior/PWD discount: −${formatCurrency(store.discount + store.vatExempt)}. ` : ''}Charge ${formatCurrency(store.total)} and give ${formatCurrency(store.change)} change.`,
+    icon: 'pi pi-wallet',
+    acceptProps: { label: 'Complete sale' },
+    rejectProps: { label: 'Not yet', severity: 'secondary', outlined: true },
+    async accept() {
+      try {
+        const res = await store.checkout()
+        finalized.value = { visible: true, transaction: res.transaction }
+        if (res.low_stock?.length)
+          showToast('warn', 'Running low', res.low_stock.map((p) => `${p.name}: ${p.stock} left`).join(' · '))
+        cartOpen.value = false
+      } catch (e) {
+        showToast('error', 'Sale not saved', getErrorMessage(e))
+      }
+    }
+  })
 }
 
-const openModal = (item : object, modalComponent : string) => {
-    modal.value.selectedItem = item
-    modal.value[modalComponent] = true
+const onKeydown = (event: KeyboardEvent) => {
+  const target = event.target as HTMLElement
+  const typing = ['INPUT', 'TEXTAREA'].includes(target.tagName) || target.isContentEditable
+  if (event.key === '/' && !typing) {
+    event.preventDefault()
+    searchInput.value?.$el.focus()
+  }
 }
+onMounted(() => {
+  window.addEventListener('keydown', onKeydown)
+  // Focus search for barcode scanners on desktop; skip on touch screens so the keyboard doesn't cover the page
+  if (window.matchMedia('(min-width: 1024px) and (pointer: fine)').matches) searchInput.value?.$el.focus()
+})
+onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
 </script>
 
 <template>
-    <StoreLayout>
-        <template #contentLeft>
-            <template v-if="store.categories && store.categories.length">
-                <template v-for="(category) in store.categories">
-                    <Button class="w-full border-none" severity="secondary" :label="category['name']" v-tooltip="category['description']" raised />
-                </template>
-            </template>
-            <template v-else>
-                <div class="text-center">
-                    <ProgressSpinner
-                        style="width: 50px; height: 50px"
-                        strokeWidth="3"
-                        fill="transparent"
-                        animationDuration=".5s"
-                        aria-label="Custom ProgressSpinner"
-                    />
-                </div>
-            </template>
-        </template>
-        <div class="product-search">
-            <input class="bg-gray-100 text-black outline-0 w-full h-[50px] px-3 py-2" placeholder="Enter Product Name / Barcode" v-model="store.filter.keyword" />
-        </div>
-        <div class="p-3 h-[calc(100%-50px)] overflow-y-auto">
-            <template v-if="products && products.length">
-                <DataView
-                    :value="products"
-                    :lazy="store.isLoading"
-                    :paginator="true"
-                    paginator-position="top"
-                    :rows="products.length / 5"
-                >
-                    <template #list="slotProps">
-                        <div class="flex flex-col">
-                            <div v-for="(item, index) in slotProps.items" :key="index">
-                                <div
-                                    class="flex flex-col sm:flex-row sm:items-center p-3 gap-4 bg-white"
-                                    :class="{ 'border-t border-surface-200 dark:border-surface-700': index !== 0 }"
-                                >
-                                    <div class="md:w-20 relative">
-                                        <img class="block xl:block mx-auto rounded w-full" src="@/assets/images/product-image-placeholder.png" :alt="item.name" />
-                                        <Tag value="Category" severity="secondary" class="absolute top-[2px] dark:!bg-surface-900 !text-[8px]"></Tag>
-                                    </div>
-                                    <div class="flex flex-col md:flex-row justify-between flex-1 gap-6">
-                                        <div class="flex flex-row md:flex-col justify-between items-start gap-2 w-[70%]">
-                                            <div class="flex flex-col gap-2">
-                                                <div class="text-lg text-black font-medium">{{ item.name }}</div>
-                                                <div class="flex gap-3">
-                                                    <span
-                                                        v-if="item.price && item.price.value"
-                                                        class="font-semibold text-primary"
-                                                    >₱ {{ item.price ? item.price.value : 0 }}/pc</span>
-                                                    <span
-                                                        v-if="item.price_per_pack && item.price_per_pack.value"
-                                                        class="font-semibold text-green-500"
-                                                    >₱ {{item.price_per_pack.value }}/pack</span>
-                                                </div>
-                                            </div>
-                                        </div>
-                                        <div class="flex flex-col md:items-end w-[30%]">
-                                            <div class="mb-3">
-                                                <Button icon="pi pi-cog" severity="help" size="small" @click="product.toggleSettingsModal( item )" text></Button>
-                                            </div>
-                                            <div class="flex flex-row-reverse md:flex-row gap-2 mt-4">
-                                                <Button
-                                                    icon="pi pi-shopping-cart"
-                                                    label="Add to list"
-                                                    class="flex-auto md:flex-initial whitespace-nowrap"
-                                                    size="small"
-                                                    @click="openModal(item, 'addToCart')"
-                                                />
-                                            </div>
-                                        </div>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-                    </template>
-                </DataView>
-            </template>
-            <template v-else>
-                <div class="text-center">
-                    <ProgressSpinner
-                        style="width: 50px; height: 50px"
-                        strokeWidth="3"
-                        fill="transparent"
-                        animationDuration=".5s"
-                        aria-label="Custom ProgressSpinner"
-                    />
-                </div>
-            </template>
-        </div>
-        <template #contentRight>
-            <div class="flex flex-col justify-between h-full">
-                <div class="h-[calc(100%-100px)] overflow-y-auto">
-                    <DataTable :value="store.selectedProducts" :loading="store.isLoading">
-                        <template #header>
-                            <div class="text-right">
-                                <Button
-                                    severity="danger"
-                                    icon="pi pi-trash"
-                                    label="Delete all item"
-                                    size="small"
-                                    @click="removeAllProduct"
-                                    :disabled="store.selectedProducts.length < 2"
-                                ></Button>
-                            </div>
-                        </template>
-                        <Column field="product_name" header="Product">
-                            <template #body="{ data }">
-                                {{ data.product_name }} <span v-if="data.price "></span>
-                            </template>
-                        </Column>
-                        <Column field="quantity" header="Quantity">
-                            <template #body="{ index }">
-                                <InputNumber
-                                    input-class="w-[100px]"
-                                    v-model="store.selectedProducts[index].quantity"
-                                    :min="1"
-                                    show-buttons
-                                ></InputNumber>
-                            </template>
-                        </Column>
-                        <Column field="price" header="Price" style="width: 100px">
-                            <template #body="{ data, index }">
-                                <div v-if="(store.selectedProducts[index].quantity ?? 1) < 2">
-                                    <span class="block font-bold">₱ {{ data.price }}</span>
-                                </div>
-                                <div v-else>
-                                    <span class="block font-bold">₱ {{ data.price * (store.selectedProducts[index].quantity ?? 1) }}</span>
-                                    <span class="block text-[12px]">₱ {{ data.price }}/each</span>
-                                </div>
-                            </template>
-                        </Column>
-                        <Column header="Action">
-                            <template #body="{ index }">
-                                <Button severity="danger" icon="pi pi-trash" size="small" @click="removeProduct( index )"></Button>
-                            </template>
-                        </Column>
-                    </DataTable>
-                </div>
+  <div class="flex h-full gap-4 p-3 md:p-4">
+    <!-- Product catalogue -->
+    <section class="flex min-w-0 flex-1 flex-col gap-4">
+      <div class="flex items-center gap-3">
+        <IconField class="flex-1">
+          <InputIcon class="pi pi-search" />
+          <InputText
+            ref="search"
+            v-model="store.filter.keyword"
+            :placeholder="searchPlaceholder"
+            size="large"
+            fluid
+            class="!rounded-xl"
+            @keydown.enter="onSearchEnter"
+          />
+          <InputIcon v-if="!store.filter.keyword" class="!right-3 !left-auto hidden sm:block">
+            <kbd class="rounded border border-surface-300 px-1.5 font-mono text-[11px] text-surface-400 dark:border-surface-700">/</kbd>
+          </InputIcon>
+          <InputIcon v-else class="pi pi-times !right-3 !left-auto cursor-pointer" @click="store.filter.keyword = ''" />
+        </IconField>
+        <Button
+          v-if="hasAddons"
+          icon="pi pi-sliders-h"
+          severity="secondary"
+          outlined
+          size="large"
+          class="!rounded-xl"
+          aria-label="Add-ons in stock"
+          v-tooltip.bottom="'Mark add-ons sold out'"
+          @click="addonStockOpen = true"
+        />
+        <Button
+          icon="pi pi-refresh"
+          severity="secondary"
+          outlined
+          size="large"
+          class="!rounded-xl"
+          aria-label="Reload products"
+          v-tooltip.bottom="'Reload products'"
+          :loading="store.isLoading"
+          @click="store.getData()"
+        />
+      </div>
 
-                <div class="checkout bg-tertiary flex items-center justify-between w-full h-[100px] p-3">
-                    <div class="total text-xl text-black font-bold">
-                        <h4>Total</h4>
-                        <h3 class="text-[30px]">₱ {{ store.getTotalPrice() }}</h3>
-                    </div>
-                    <div class="change text-xl text-black font-bold" v-if="store.paymentAmount">
-                        <h4>Change</h4>
-                        <h3 class="text-[30px]">₱ {{ getChange }}</h3>
-                    </div>
-                    <div class="flex gap-1">
-                        <InputNumber
-                            v-if="store.selectedProducts && store.selectedProducts.length"
-                            v-model="store.paymentAmount"
-                            placeholder="Enter payment amount"
-                            input-class="w-[150px]"
-                        />
-                        <Button
-                            :disabled="store.selectedProducts && !store.selectedProducts.length || !store.paymentAmount"
-                            label="Finalize"
-                            icon="pi pi-send"
-                            iconPos="right"
-                            @click="finalize"
-                        />
-                    </div>
-                </div>
-            </div>
-        </template>
-    </StoreLayout>
-    <template v-if="modal.addToCart">
-        <ModalAddToCart v-model:visible="modal.addToCart" v-model:item="modal.selectedItem" />
-    </template>
-    <ModalProductSettings v-model:visible="product.modal.settings" v-model:item="product.selectedItem" />
-    <ModalFinalizeTransaction v-model:visible="modal.finalizeTransaction" v-model:transaction="modal.selectedItem" />
+      <div v-if="showTopSellers" class="flex flex-col gap-2">
+        <h2 class="flex items-center gap-1.5 text-xs font-semibold tracking-wide text-surface-500 uppercase">
+          <i class="pi pi-bolt text-primary"></i>Top sellers
+        </h2>
+        <div class="scroll-thin -mx-1 flex gap-2 overflow-x-auto px-1 pb-1">
+          <button
+            v-for="item in store.topSellers"
+            :key="item.ID"
+            type="button"
+            class="flex w-44 shrink-0 items-center gap-2 rounded-xl border border-surface-200 bg-surface-0 p-1.5 pr-3 text-left transition hover:border-primary-300 hover:bg-primary-50/50 focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:outline-none active:scale-[0.98] dark:border-surface-800 dark:bg-surface-900 dark:hover:border-primary-700 dark:hover:bg-primary-500/10"
+            :class="{ 'opacity-60': soldOut(item) }"
+            :aria-label="`Add ${item.name}`"
+            @click="quickAdd(item)"
+          >
+            <span class="grid size-10 shrink-0 place-items-center overflow-hidden rounded-lg bg-primary-100 text-xs font-bold text-primary-800 dark:bg-primary-500/15 dark:text-primary-200">
+              <img v-if="productImageUrl(item.image)" :src="productImageUrl(item.image)!" alt="" loading="lazy" class="size-full object-cover" />
+              <template v-else>{{ item.name.slice(0, 2).toUpperCase() }}</template>
+            </span>
+            <span class="min-w-0">
+              <span class="block truncate text-sm font-medium">{{ item.name }}</span>
+              <span class="block text-xs font-semibold text-primary tabular-nums">
+                {{ soldOut(item) ? 'Out of stock' : formatCurrency(item.units[0]!.price) }}
+              </span>
+            </span>
+          </button>
+        </div>
+      </div>
+
+      <div v-if="store.categories.length" class="scroll-thin -mx-1 flex gap-2 overflow-x-auto px-1 pb-1">
+        <Button
+          label="All"
+          size="small"
+          rounded
+          :severity="store.filter.category === null ? undefined : 'secondary'"
+          :outlined="store.filter.category !== null"
+          class="shrink-0"
+          @click="store.filter.category = null"
+        />
+        <Button
+          v-for="c in store.categories"
+          :key="c.ID"
+          :label="c.name"
+          size="small"
+          rounded
+          :severity="store.filter.category === String(c.ID) ? undefined : 'secondary'"
+          :outlined="store.filter.category !== String(c.ID)"
+          class="shrink-0"
+          @click="store.filter.category = store.filter.category === String(c.ID) ? null : String(c.ID)"
+        />
+      </div>
+
+      <div class="flex items-center justify-between text-sm text-surface-500">
+        <span>
+          <template v-if="store.filter.keyword || store.filter.category">
+            {{ store.filteredProducts.length }} of {{ store.products.length }} {{ itemWord }}
+          </template>
+          <template v-else>{{ store.products.length }} {{ itemWord }}</template>
+        </span>
+      </div>
+
+      <div class="scroll-thin -mx-1 min-h-0 flex-1 overflow-y-auto px-1 pb-24 lg:pb-2">
+        <div
+          v-if="store.isLoading && !store.products.length"
+          :class="gridClass"
+        >
+          <Skeleton v-for="n in 12" :key="n" height="15rem" border-radius="1rem" />
+        </div>
+
+        <div
+          v-else-if="store.filteredProducts.length"
+          :class="gridClass"
+        >
+          <ProductCard
+            v-for="item in store.filteredProducts"
+            :key="item.ID"
+            :product="item"
+            :editable="shop.canManage"
+            :compact="profile.scanFirst"
+            :show-barcode="profile.showBarcodes"
+            @add="quickAdd"
+            @settings="product.openSettings"
+          />
+        </div>
+
+        <div v-else class="flex flex-col items-center justify-center gap-3 py-24 text-center text-surface-400">
+          <i class="pi pi-search text-3xl"></i>
+          <p v-if="store.filter.keyword">No products match “{{ store.filter.keyword }}”.</p>
+          <p v-else>No {{ itemWord }} yet.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Cart: side panel on large screens -->
+    <aside class="hidden w-[360px] shrink-0 lg:block xl:w-[440px]">
+      <CartPanel @checkout="checkout" />
+    </aside>
+  </div>
+
+  <!-- Cart: bottom bar + drawer on smaller screens -->
+  <div class="fixed inset-x-3 bottom-3 z-10 lg:hidden">
+    <Button
+      fluid
+      size="large"
+      class="!justify-between !rounded-2xl !shadow-xl"
+      @click="cartOpen = true"
+    >
+      <span class="flex items-center gap-2">
+        <i class="pi pi-shopping-cart"></i>
+        View order
+        <Badge :value="store.itemCount" severity="contrast" />
+      </span>
+      <span class="font-bold tabular-nums">{{ formatCurrency(store.total) }}</span>
+    </Button>
+  </div>
+  <Drawer
+    v-model:visible="cartOpen"
+    position="right"
+    class="!w-full sm:!w-[440px]"
+    :pt="{ header: { class: '!hidden' }, content: { class: '!p-0' } }"
+  >
+    <CartPanel class="!rounded-none !border-0" closable @checkout="checkout" @close="cartOpen = false" />
+  </Drawer>
+
+  <ModalAddToCart
+    v-model:visible="addToCart.visible"
+    :item="addToCart.item"
+    :unit="addToCart.unit"
+    @add="(item, unit, quantity, extras) => quickAdd(item, unit, quantity, extras ?? { picks: [], note: '' })"
+  />
+  <ModalAddonStock v-model:visible="addonStockOpen" />
+  <ModalProductSettings
+    v-if="product.selectedItem"
+    :visible="product.modal.settings"
+    :item="product.selectedItem"
+    @update:visible="(v: boolean) => !v && product.closeSettings()"
+  />
+  <ModalFinalizeTransaction
+    v-model:visible="finalized.visible"
+    :transaction="finalized.transaction"
+  />
 </template>
-
-<style>
-.p-dataview-paginator-top {
-    @apply sticky top-[-13px] z-[1]
-}
-</style>
-
-<style scoped>
-
-</style>

@@ -1,28 +1,34 @@
 import './assets/css/main.css'
+import 'primeicons/primeicons.css'
 
 import { createApp } from 'vue'
 import { createPinia } from 'pinia'
+import PrimeVue from 'primevue/config'
+import ToastService from 'primevue/toastservice'
+import ConfirmationService from 'primevue/confirmationservice'
+import Tooltip from 'primevue/tooltip'
 
 import App from './App.vue'
 import router from './router'
-import axios from 'axios'
-import VueAxios from 'vue-axios'
-export const app = createApp(App)
+import { AppPreset } from './theme'
+import './composables/useColorMode'
 
-import PrimeVue from 'primevue/config'
-import Lara from '@primevue/themes/lara';
-import ToastService from 'primevue/toastservice'
-import ConfirmationService from 'primevue/confirmationservice'
-import Tooltip from "primevue/tooltip"
-import 'primeicons/primeicons.css'
+const app = createApp(App)
 
-app.use(VueAxios, axios)
 app.use(createPinia())
 app.use(router)
-app.use(PrimeVue, { ripple: true, theme: { preset: Lara } })
+app.use(PrimeVue, {
+  ripple: true,
+  theme: {
+    preset: AppPreset,
+    options: {
+      darkModeSelector: '.app-dark',
+      cssLayer: { name: 'primevue', order: 'theme, base, primevue' }
+    }
+  }
+})
 app.use(ToastService)
 app.use(ConfirmationService)
-
 app.directive('tooltip', Tooltip)
 
 app.mount('#app')

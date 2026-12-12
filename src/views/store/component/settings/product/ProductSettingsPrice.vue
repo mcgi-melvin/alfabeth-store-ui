@@ -1,69 +1,50 @@
 <script setup lang="ts">
-import {ref} from "vue";
-import ApiService from "@/core/ApiService";
-import {useToastService} from "@/core/helpers";
-import {useStore} from "@/stores/store";
+import { ref } from 'vue'
+import ApiService, { getErrorMessage } from '@/core/ApiService'
+import { useToastService } from '@/core/helpers'
+import { useStore } from '@/stores/store'
+import ProductUnitsEditor, { cleanDrafts, toDrafts } from '@/components/ProductUnitsEditor.vue'
+import type { Product } from '@/core/types'
 
-const
-    store = useStore(),
-    props = defineProps(['item']),
-    { showToast } = useToastService(),
-    isLoading = ref(false)
-
-const formData = ref({ price: null, price_per_pack: null })
-
-if( props.item.hasOwnProperty('price') )
-    formData.value.price = props.item.price.value
-
-if( props.item.hasOwnProperty('price_per_pack') )
-    formData.value.price_per_pack = props.item.price_per_pack.value
+const props = defineProps<{ item: Product }>()
+const store = useStore(),
+  { showToast } = useToastService(),
+  isLoading = ref(false),
+  units = ref(toDrafts(props.item.units)),
+  cost = ref<number | null>(props.item.cost ?? null)
 
 const formSubmit = async () => {
-    isLoading.value = true
-    try {
-        const res = await ApiService.post(`/product/${props.item.ID}/price`, formData.value)
-        if( res ) {
-            store.products = res.data.products
-            showToast("success", "Product Edit Price", res.data.message)
-        }
-    } catch (e) {
-        if( e instanceof Error ) showToast("error", "Product Edit", e.message)
-    } finally {
-        isLoading.value = false
-    }
+  isLoading.value = true
+  try {
+    if ((props.item.cost ?? null) !== cost.value)
+      await ApiService.put(`/product/${props.item.ID}/details`, { cost: cost.value })
+    const res = await ApiService.put<{ message: string; products: Product[] }>(`/product/${props.item.ID}/units`, {
+      units: cleanDrafts(units.value)
+    })
+    store.products = res.data.products
+    const saved = res.data.products.find((p) => p.ID === props.item.ID)
+    if (saved) units.value = toDrafts(saved.units)
+    showToast('success', 'Prices saved', props.item.name)
+  } catch (e) {
+    showToast('error', 'Could not save prices', getErrorMessage(e))
+  } finally {
+    isLoading.value = false
+  }
 }
 </script>
 
 <template>
-    <div class="py-5">
-        <form @submit.prevent="formSubmit">
-            <div class="flex flex-col gap-10">
-                <div class="form-field">
-                    <InputGroup>
-                        <InputGroupAddon>₱</InputGroupAddon>
-                        <FloatLabel>
-                        <InputNumber v-model="formData.price" />
-                                <label>Price</label>
-                        </FloatLabel>
-                    </InputGroup>
-                </div>
-                <div class="form-field">
-                    <InputGroup>
-                        <InputGroupAddon>₱</InputGroupAddon>
-                        <FloatLabel>
-                            <InputNumber v-model="formData.price_per_pack" />
-                            <label>Price per pack</label>
-                        </FloatLabel>
-                    </InputGroup>
-                </div>
-                <div class="form-button">
-                    <Button type="submit" label="Save" icon="pi pi-save" size="small" :loading="isLoading" />
-                </div>
-            </div>
-        </form>
+  <form class="flex flex-col gap-4 pt-2" @submit.prevent="formSubmit">
+    <ProductUnitsEditor v-model="units" :base-unit="item.base_unit" :cost="cost" />
+    <div class="flex flex-col gap-1">
+      <label for="unit_cost" class="text-sm font-medium">
+        Cost per {{ item.base_unit === 'pc' ? 'piece' : item.base_unit }}
+        <span class="font-normal text-surface-400">(optional, for profit reports)</span>
+      </label>
+      <InputNumber v-model="cost" input-id="unit_cost" mode="currency" currency="PHP" locale="en-PH" :min="0" fluid />
     </div>
+    <div class="flex justify-end">
+      <Button type="submit" label="Save prices" icon="pi pi-check" :loading="isLoading" />
+    </div>
+  </form>
 </template>
-
-<style scoped>
-
-</style>

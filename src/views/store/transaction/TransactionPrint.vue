@@ -1,47 +1,33 @@
 <script setup lang="ts">
-import {useRoute} from "vue-router";
-import {computed, ref} from "vue";
-import ReceiptPrint from "@/views/store/component/ReceiptPrint.vue";
-import {useVueToPrint} from "vue-to-print";
-import {useTransactionService} from "@/services/transaction";
+import { useTemplateRef } from 'vue'
+import { useRoute } from 'vue-router'
+import { useVueToPrint } from 'vue-to-print'
+import ReceiptPrint from '@/views/store/component/ReceiptPrint.vue'
+import { useTransactionService } from '@/services/transaction'
 
-const
-    route = useRoute(),
-    transactionService = useTransactionService(),
-    componentRef = ref()
+const route = useRoute(),
+  service = useTransactionService(),
+  receipt = useTemplateRef<HTMLElement>('receipt')
 
-transactionService.get( route.params.id as string )
-
-const cTransaction = computed(() => transactionService.transaction as { ID: string, items: Array<any>, amount_paid: number })
+service.get(route.params.id as string)
 
 const { handlePrint } = useVueToPrint({
-    content: () => componentRef.value,
-    documentTitle: "Receipt",
-    removeAfterPrint: true
-});
+  content: () => receipt.value!,
+  documentTitle: 'Receipt',
+  removeAfterPrint: true
+})
 </script>
 
 <template>
-    <div class="w-full h-[100vh] bg-gray-100 py-10">
-        <div class="toolbar max-w-[400px] mx-auto w-full pb-10 bg-gray-100 flex flex-wrap items-center gap-3">
-            <Button severity="secondary" icon="pi pi-arrow-left" @click="$router.go(-1)" size="small" />
-            <Button icon="pi pi-print" @click="handlePrint" size="small" />
-        </div>
-        <div id="receipt" class="max-w-[400px] mx-auto w-full bg-white" ref="componentRef">
-            <ReceiptPrint
-                :transaction_id="cTransaction.ID"
-                :total="cTransaction.items.map(item => item.quantity * item.price).reduce((a, b) => a + b, 0)"
-                :payment="cTransaction.amount_paid"
-                :products="cTransaction.items"
-            />
-        </div>
+  <div class="min-h-full bg-surface-100 py-10 dark:bg-surface-950">
+    <div class="mx-auto flex max-w-sm items-center justify-between pb-6">
+      <Button label="Back" icon="pi pi-arrow-left" severity="secondary" text @click="$router.back()" />
+      <Button label="Print" icon="pi pi-print" :disabled="!service.transaction" @click="handlePrint" />
     </div>
+    <div ref="receipt" class="mx-auto max-w-sm rounded-xl bg-white shadow-lg">
+      <ReceiptPrint v-if="service.transaction" :transaction="service.transaction" />
+      <div v-else-if="service.loading" class="p-6"><Skeleton height="16rem" /></div>
+      <p v-else class="p-8 text-center text-sm text-surface-500">Transaction not found.</p>
+    </div>
+  </div>
 </template>
-
-<style scoped>
-@media print {
-    .toolbar {
-        display: none;
-    }
-}
-</style>

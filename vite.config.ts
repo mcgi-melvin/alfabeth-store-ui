@@ -1,17 +1,18 @@
 import { fileURLToPath, URL } from 'node:url'
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
+import tailwindcss from '@tailwindcss/vite'
 import Components from 'unplugin-vue-components/vite'
-import {PrimeVueResolver} from "unplugin-vue-components/resolvers"
+import { PrimeVueResolver } from '@primevue/auto-import-resolver'
 
-// https://vitejs.dev/config/
+// https://vite.dev/config/
 export default defineConfig({
   plugins: [
     vue(),
+    tailwindcss(),
     Components({
-      resolvers: [
-        PrimeVueResolver()
-      ]
+      dts: 'components.d.ts',
+      resolvers: [PrimeVueResolver()]
     })
   ],
   resolve: {

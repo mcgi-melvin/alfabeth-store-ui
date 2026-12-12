@@ -1,45 +1,29 @@
 <script setup lang="ts">
-import {markRaw, ref} from "vue";
-import Tabs from "primevue/tabs";
-import TabList from "primevue/tablist";
-import Tab from "primevue/tab";
-import TabPanels from "primevue/tabpanels";
-import TabPanel from "primevue/tabpanel";
-import ProductSettingsBrand from "@/views/store/component/settings/product/ProductSettingsBrand.vue";
-import ProductSettingsPrice from "@/views/store/component/settings/product/ProductSettingsPrice.vue";
-import ProductSettingsCategory from "@/views/store/component/settings/product/ProductSettingsCategory.vue";
-import ProductSettingsDetails from "@/views/store/component/settings/product/ProductSettingsDetails.vue";
+import type { Product } from '@/core/types'
+import ProductSettingsDetails from '@/views/store/component/settings/product/ProductSettingsDetails.vue'
+import ProductSettingsPrice from '@/views/store/component/settings/product/ProductSettingsPrice.vue'
 
-const
-    visible = defineModel('visible'),
-    item = defineModel('item'),
-    tabs = ref([
-        { name: "Details", component: markRaw(ProductSettingsDetails)},
-        { name: "Price", component: markRaw(ProductSettingsPrice)},
-        { name: "Category", component: markRaw(ProductSettingsCategory)},
-        { name: "Brand", component: markRaw(ProductSettingsBrand)},
-    ])
+const visible = defineModel<boolean>('visible', { default: false })
+defineProps<{ item: Product }>()
 </script>
 
 <template>
-    <Dialog
-        v-model:visible="visible"
-        content-class="w-[600px]"
-        header="Product Settings"
-    >
-        <Tabs value="0">
-            <TabList>
-                <Tab v-for="(tab, index) in tabs" :value="`${index}`">{{ tab.name }}</Tab>
-            </TabList>
-            <TabPanels>
-                <TabPanel v-for="(tab, index) in tabs" :value="`${index}`">
-                    <component :is="tab.component" :item="item" />
-                </TabPanel>
-            </TabPanels>
-        </Tabs>
-    </Dialog>
+  <Dialog v-model:visible="visible" modal class="w-full max-w-lg" dismissable-mask>
+    <template #header>
+      <div>
+        <div class="text-lg font-semibold tracking-tight">{{ item.name }}</div>
+        <div v-if="item.barcode" class="font-mono text-xs text-surface-400">{{ item.barcode }}</div>
+      </div>
+    </template>
+    <Tabs value="price">
+      <TabList>
+        <Tab value="price"><i class="pi pi-tag mr-2"></i>Pricing</Tab>
+        <Tab value="details"><i class="pi pi-info-circle mr-2"></i>Details</Tab>
+      </TabList>
+      <TabPanels class="!px-0">
+        <TabPanel value="price"><ProductSettingsPrice :item="item" /></TabPanel>
+        <TabPanel value="details"><ProductSettingsDetails :item="item" /></TabPanel>
+      </TabPanels>
+    </Tabs>
+  </Dialog>
 </template>
-
-<style scoped>
-
-</style>
