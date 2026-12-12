@@ -15,6 +15,10 @@ export default defineConfig({
       resolvers: [PrimeVueResolver()]
     })
   ],
+  server: {
+    // In Docker on Windows/macOS, edits in the mounted folder send no file events, so poll instead
+    watch: process.env.VITE_USE_POLLING ? { usePolling: true, interval: 300 } : undefined
+  },
   resolve: {
     alias: {
       '@': fileURLToPath(new URL('./src', import.meta.url))
