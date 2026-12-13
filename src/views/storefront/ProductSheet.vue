@@ -2,13 +2,14 @@
 import { formatCurrency, formatStock, productImageUrl } from '@/core/helpers'
 import { useStorefront } from '@/stores/storefront'
 import type { CatalogProduct } from '@/core/types'
+import QtyStepper from './QtyStepper.vue'
 
 type CatalogUnit = CatalogProduct['units'][number]
 
 /** A product's full details: big photo, description and every way it's sold */
 const visible = defineModel<boolean>('visible', { required: true })
 defineProps<{ product: CatalogProduct | null; popular?: boolean }>()
-const emit = defineEmits<{ add: [product: CatalogProduct, unit: CatalogUnit] }>()
+const emit = defineEmits<{ add: [product: CatalogProduct, unit: CatalogUnit, fresh?: boolean]; remove: [product: CatalogProduct, unit: CatalogUnit] }>()
 
 const front = useStorefront()
 const soldOut = (p: CatalogProduct) => p.stock !== null && p.stock <= 0
@@ -51,13 +52,32 @@ const inCart = (p: CatalogProduct, unit: CatalogUnit) =>
               <div class="text-sm font-bold text-primary tabular-nums">{{ formatCurrency(unit.price) }}</div>
             </div>
             <Button
-              :label="inCart(product, unit) ? `Add · ${inCart(product, unit)} in cart` : 'Add to cart'"
+              v-if="!inCart(product, unit)"
+              label="Add to cart"
               icon="pi pi-plus"
               size="small"
               rounded
               :disabled="front.remaining(product, unit) < 1"
               @click="emit('add', product, unit)"
             />
+            <div v-else class="flex flex-col items-end gap-1">
+              <QtyStepper
+                :quantity="inCart(product, unit)"
+                :name="product.units.length > 1 ? `${product.name}, ${unit.name}` : product.name"
+                :can-add="front.remaining(product, unit) >= 1"
+                @add="emit('add', product, unit)"
+                @remove="emit('remove', product, unit)"
+              />
+              <button
+                v-if="product.modifier_groups?.length"
+                type="button"
+                class="text-xs text-primary hover:underline"
+                :disabled="front.remaining(product, unit) < 1"
+                @click="emit('add', product, unit, true)"
+              >
+                + Add with other choices
+              </button>
+            </div>
           </div>
         </div>
       </div>
