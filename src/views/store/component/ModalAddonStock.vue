@@ -11,10 +11,15 @@ const store = useStore(),
   { showToast } = useToastService(),
   saving = ref<string | null>(null)
 
-/** Every group offered on the register, once */
+/** Every group offered on the register, once, with every option any product shows (some show on certain products only) */
 const groups = computed(() => {
   const byId = new Map<string, ModifierGroup>()
-  for (const p of store.products) for (const g of p.modifier_groups ?? []) if (!byId.has(g.ID)) byId.set(g.ID, g)
+  for (const p of store.products)
+    for (const g of p.modifier_groups ?? []) {
+      const group = byId.get(g.ID)
+      if (!group) byId.set(g.ID, { ...g, options: [...g.options] })
+      else for (const o of g.options) if (!group.options.some((x) => x.ID === o.ID)) group.options.push(o)
+    }
   return [...byId.values()]
 })
 
