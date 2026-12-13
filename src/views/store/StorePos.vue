@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
 import { useConfirm } from 'primevue/useconfirm'
 import { getErrorMessage } from '@/core/ApiService'
 import { formatCurrency, productImageUrl, useToastService } from '@/core/helpers'
@@ -58,12 +58,44 @@ const quickAdd = (item: Product, unit?: ProductUnit, quantity = 1, extras?: Line
 
 /* ---------- Shaped by the kind of shop (see core/shopTypes.ts) ---------- */
 const profile = computed(() => store.profile)
-/** Scan-first shops get smaller cards so more fit on screen; everyone else gets roomy, tap-friendly ones */
-const gridClass = computed(() =>
-  profile.value.scanFirst
+/* ---------- Layout: cards per row or a list, picked by the cashier (remembered on this device) ---------- */
+type Layout = 'auto' | 'list' | '2' | '3' | '4' | '5' | '6' | '7' | '8'
+/** `fits`: container-query class that hides a choice when the product area is too narrow for it */
+const LAYOUTS: { value: Layout; title: string; fits?: string }[] = [
+  { value: 'auto', title: 'Fit to screen' },
+  { value: 'list', title: 'One product per line' },
+  { value: '2', title: '2 per row' },
+  { value: '3', title: '3 per row', fits: 'hidden @sm:flex' },
+  { value: '4', title: '4 per row', fits: 'hidden @lg:flex' },
+  { value: '5', title: '5 per row', fits: 'hidden @2xl:flex' },
+  { value: '6', title: '6 per row', fits: 'hidden @3xl:flex' },
+  { value: '7', title: '7 per row', fits: 'hidden @4xl:flex' },
+  { value: '8', title: '8 per row', fits: 'hidden @5xl:flex' }
+]
+const LAYOUT_KEY = 'register_layout'
+const saved = localStorage.getItem(LAYOUT_KEY)
+const layout = ref<Layout>(LAYOUTS.some((l) => l.value === saved) ? (saved as Layout) : 'auto')
+watch(layout, (value) => localStorage.setItem(LAYOUT_KEY, value))
+/** Columns follow the product area's width (not the window's), so a narrow area steps down instead of squashing cards */
+const COLUMNS: Record<Exclude<Layout, 'auto'>, string> = {
+  list: 'grid-cols-1 @3xl:grid-cols-2',
+  '2': 'grid-cols-2',
+  '3': 'grid-cols-2 @sm:grid-cols-3',
+  '4': 'grid-cols-2 @sm:grid-cols-3 @lg:grid-cols-4',
+  '5': 'grid-cols-2 @sm:grid-cols-3 @lg:grid-cols-4 @2xl:grid-cols-5',
+  '6': 'grid-cols-2 @sm:grid-cols-3 @lg:grid-cols-4 @2xl:grid-cols-5 @3xl:grid-cols-6',
+  '7': 'grid-cols-2 @sm:grid-cols-3 @lg:grid-cols-4 @2xl:grid-cols-5 @3xl:grid-cols-6 @4xl:grid-cols-7',
+  '8': 'grid-cols-2 @sm:grid-cols-3 @lg:grid-cols-4 @2xl:grid-cols-5 @3xl:grid-cols-6 @4xl:grid-cols-7 @5xl:grid-cols-8'
+}
+/** Small cards once there are many per row (and always for scan-first shops on Auto) */
+const compactCards = computed(() => (layout.value === 'auto' ? profile.value.scanFirst : Number(layout.value) >= 5))
+/** Auto: scan-first shops get smaller cards so more fit on screen; everyone else gets roomy, tap-friendly ones */
+const gridClass = computed(() => {
+  if (layout.value !== 'auto') return `grid ${COLUMNS[layout.value]} ${layout.value === 'list' || compactCards.value ? 'gap-2' : 'gap-3'}`
+  return profile.value.scanFirst
     ? 'grid grid-cols-[repeat(auto-fill,minmax(130px,1fr))] xl:grid-cols-[repeat(auto-fill,minmax(140px,1fr))] gap-2'
     : 'grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] xl:grid-cols-[repeat(auto-fill,minmax(160px,1fr))] gap-3'
-)
+})
 const searchPlaceholder = computed(() => {
   if (profile.value.scanFirst) return 'Scan a barcode or search products'
   if (profile.value.services) return 'Search services and products'
@@ -143,7 +175,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
 <template>
   <div class="flex h-full gap-4 p-3 md:p-4">
     <!-- Product catalogue -->
-    <section class="flex min-w-0 flex-1 flex-col gap-4">
+    <section class="@container flex min-w-0 flex-1 flex-col gap-4">
       <div class="flex items-center gap-3">
         <IconField class="flex-1">
           <InputIcon class="pi pi-search" />
@@ -236,13 +268,37 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
         />
       </div>
 
-      <div class="flex items-center justify-between text-sm text-surface-500">
+      <div class="flex items-center justify-between gap-3 text-sm text-surface-500">
         <span>
           <template v-if="store.filter.keyword || store.filter.category">
             {{ store.filteredProducts.length }} of {{ store.products.length }} {{ itemWord }}
           </template>
           <template v-else>{{ store.products.length }} {{ itemWord }}</template>
         </span>
+        <div class="flex items-center gap-1.5 text-xs">
+          <span class="hidden @lg:inline">Per row</span>
+          <div class="flex rounded-lg border border-surface-200 bg-surface-0 p-0.5 dark:border-surface-700 dark:bg-surface-900" role="radiogroup" aria-label="Products per row">
+            <button
+              v-for="l in LAYOUTS"
+              :key="l.value"
+              v-tooltip.bottom="l.title"
+              type="button"
+              role="radio"
+              :aria-checked="layout === l.value"
+              :aria-label="l.title"
+              class="min-w-7 items-center justify-center rounded-md px-1.5 py-1 font-medium transition-colors"
+              :class="[
+                l.fits ?? 'flex',
+                layout === l.value ? 'bg-primary text-primary-contrast' : 'text-surface-600 hover:bg-surface-100 dark:text-surface-300 dark:hover:bg-surface-800'
+              ]"
+              @click="layout = l.value"
+            >
+              <i v-if="l.value === 'list'" class="pi pi-list text-[11px]"></i>
+              <i v-else-if="l.value === 'auto'" class="pi pi-th-large text-[11px]"></i>
+              <span v-else>{{ l.value }}</span>
+            </button>
+          </div>
+        </div>
       </div>
 
       <div class="scroll-thin -mx-1 min-h-0 flex-1 overflow-y-auto px-1 pb-24 lg:pb-2">
@@ -250,7 +306,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
           v-if="store.isLoading && !store.products.length"
           :class="gridClass"
         >
-          <Skeleton v-for="n in 12" :key="n" height="15rem" border-radius="1rem" />
+          <Skeleton v-for="n in 12" :key="n" :height="layout === 'list' ? '3.5rem' : '15rem'" border-radius="1rem" />
         </div>
 
         <div
@@ -262,7 +318,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
             :key="item.ID"
             :product="item"
             :editable="shop.canManage"
-            :compact="profile.scanFirst"
+            :compact="compactCards"
+            :row="layout === 'list'"
             :show-barcode="profile.showBarcodes"
             @add="quickAdd"
             @settings="product.openSettings"
