@@ -2,7 +2,7 @@ import { defineStore } from 'pinia'
 import { computed, ref, watch } from 'vue'
 import { isAxiosError } from 'axios'
 import ApiService from '@/core/ApiService'
-import { roundMoney } from '@/core/helpers'
+import { linePicks, roundMoney } from '@/core/helpers'
 import type { CatalogProduct, LineExtras, OrderItem, PickedModifier, ProductCategory, PublicShop } from '@/core/types'
 
 type CatalogUnit = CatalogProduct['units'][number]
@@ -34,13 +34,16 @@ export const storeLineKey = (l: Pick<StoreCartLine, 'product_id' | 'unit_id' | '
  */
 const refreshModifiers = (product: CatalogProduct, ids: string[] = []) => {
   const modifiers: PickedModifier[] = []
+  // An ID repeated is that many of the option (3× Extra rice)
+  const count = (id: string) => ids.filter((x) => x === id).length
   let found = 0
   for (const group of product.modifier_groups ?? []) {
     const options = group.options.filter((o) => ids.includes(o.ID))
-    if (options.some((o) => !o.available) || options.length < group.min_select) return null
-    if (group.max_select && options.length > group.max_select) return null
-    found += options.length
-    modifiers.push(...options.map((o) => ({ group: group.name, name: o.name, price: o.price })))
+    const total = options.reduce((n, o) => n + count(o.ID), 0)
+    if (options.some((o) => !o.available || count(o.ID) > (o.max_quantity ?? 1)) || total < group.min_select) return null
+    if (group.max_select && total > group.max_select) return null
+    found += total
+    modifiers.push(...options.map((o) => ({ group: group.name, name: o.name, price: o.price, quantity: count(o.ID) })))
   }
   return found === ids.length ? modifiers : null
 }
@@ -109,7 +112,7 @@ export const useStorefront = defineStore('useStorefront', () => {
                 units_per: Number(unit.units_per),
                 is_default: unit.is_default,
                 modifiers,
-                price: roundMoney(Number(unit.price) + modifiers.reduce((s, m) => s + m.price, 0))
+                price: roundMoney(Number(unit.price) + modifiers.reduce((s, m) => s + m.price * (m.quantity ?? 1), 0))
               }
             : null
         })
@@ -170,7 +173,7 @@ export const useStorefront = defineStore('useStorefront', () => {
   /** Returns false when there isn't enough stock */
   function add(product: CatalogProduct, unit: CatalogUnit, quantity = 1, extras?: LineExtras) {
     if (remaining(product, unit) < quantity) return false
-    const picks = extras?.picks ?? []
+    const picked = linePicks(extras?.picks ?? [])
     const next: StoreCartLine = {
       product_id: product.ID,
       unit_id: unit.ID,
@@ -178,10 +181,10 @@ export const useStorefront = defineStore('useStorefront', () => {
       unit_name: unit.name,
       units_per: Number(unit.units_per),
       is_default: unit.is_default,
-      price: roundMoney(Number(unit.price) + picks.reduce((s, p) => s + p.option.price, 0)),
+      price: roundMoney(Number(unit.price) + picked.extra),
       quantity,
-      modifier_ids: picks.map((p) => p.option.ID),
-      modifiers: picks.map((p) => ({ group: p.group.name, name: p.option.name, price: p.option.price })),
+      modifier_ids: picked.modifier_ids,
+      modifiers: picked.modifiers,
       note: extras?.note || ''
     }
     const line = cart.value.find((l) => storeLineKey(l) === storeLineKey(next))
@@ -217,12 +220,15 @@ export const useStorefront = defineStore('useStorefront', () => {
       for (const m of item.modifiers ?? []) {
         const group = product.modifier_groups?.find((g) => g.name === m.group)
         const option = group?.options.find((o) => o.name === m.name && o.available)
-        if (!group || !option) ok = false
-        else picks.push({ group, option })
+        const quantity = m.quantity ?? 1
+        if (!group || !option || quantity > (option.max_quantity ?? 1)) ok = false
+        else picks.push({ group, option, quantity })
       }
-      // Required add-on groups must still be satisfied
-      for (const group of product.modifier_groups ?? [])
-        if (picks.filter((p) => p.group.ID === group.ID).length < group.min_select) ok = false
+      // Add-on groups' pick limits must still be met
+      for (const group of product.modifier_groups ?? []) {
+        const total = picks.filter((p) => p.group.ID === group.ID).reduce((n, p) => n + p.quantity, 0)
+        if (total < group.min_select || (group.max_select && total > group.max_select)) ok = false
+      }
       const quantity = product.allow_decimal ? item.quantity : Math.max(1, Math.round(item.quantity))
       if (!ok || !add(product, unit, Math.min(quantity, Math.max(0, remaining(product, unit))) || quantity, { picks, note: item.note ?? '' }))
         skipped.push(item.product_name)
