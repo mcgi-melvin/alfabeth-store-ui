@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 import ApiService from '@/core/ApiService'
-import { roundMoney, roundQty, sumItems } from '@/core/helpers'
+import { linePicks, roundMoney, roundQty, sumItems } from '@/core/helpers'
 import type { CartItem, DiscountHolder, LineExtras, OrderType, Product, ProductCategory, ProductUnit, Transaction } from '@/core/types'
 import { saleTotals } from '@/core/discounts'
 import { registerProfile } from '@/core/shopTypes'
@@ -122,18 +122,18 @@ export const useStore = defineStore('useStore', () => {
   )
 
   function addItem(product: Product, unit: ProductUnit, quantity = 1, extras?: LineExtras) {
-    const picks = extras?.picks ?? []
+    const picked = linePicks(extras?.picks ?? [])
     const line: CartItem = {
       product_id: product.ID,
       product_name: unit.is_default ? product.name : `${product.name} (${unit.name})`,
       unit_id: unit.ID,
       unit_name: unit.name,
       // The server prices it the same way: unit price + add-ons
-      price: roundMoney(Number(unit.price) + picks.reduce((sum, p) => sum + p.option.price, 0)),
+      price: roundMoney(Number(unit.price) + picked.extra),
       quantity,
       allow_decimal: !!Number(product.allow_decimal),
-      modifier_ids: picks.map((p) => p.option.ID),
-      modifiers: picks.map((p) => ({ group: p.group.name, name: p.option.name, price: p.option.price })),
+      modifier_ids: picked.modifier_ids,
+      modifiers: picked.modifiers,
       note: extras?.note || null
     }
     const existing = selectedProducts.value.find((item) => lineKey(item) === lineKey(line))
