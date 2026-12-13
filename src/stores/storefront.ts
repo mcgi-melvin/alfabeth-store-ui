@@ -202,6 +202,27 @@ export const useStorefront = defineStore('useStorefront', () => {
 
   const clear = () => (cart.value = [])
 
+  /** Index of the newest cart line for this product and unit, or -1 */
+  function lastLineIndex(productId: string, unitId: string) {
+    for (let i = cart.value.length - 1; i >= 0; i--) if (cart.value[i]!.product_id === productId && cart.value[i]!.unit_id === unitId) return i
+    return -1
+  }
+
+  /** One less of the most recently added line (removed at zero) */
+  function decrement(productId: string, unitId: string) {
+    const i = lastLineIndex(productId, unitId)
+    if (i !== -1) setQuantity(i, cart.value[i]!.quantity - 1)
+  }
+
+  /** One more of the most recently added line, with the same add-ons. Returns false when there isn't enough stock. */
+  function repeatLast(productId: string, unitId: string) {
+    const i = lastLineIndex(productId, unitId)
+    const line = cart.value[i]
+    if (!line || line.quantity + 1 > maxQuantity(productId, unitId, i)) return false
+    line.quantity += 1
+    return true
+  }
+
   /**
    * Puts a past order's items back in the cart, matched to today's menu by product, unit and add-on names.
    * Returns the names of items that couldn't be added (gone, sold out, or their add-ons changed).
@@ -266,6 +287,8 @@ export const useStorefront = defineStore('useStorefront', () => {
     maxQuantity,
     setQuantity,
     clear,
+    decrement,
+    repeatLast,
     reorder,
     count,
     subtotal,
