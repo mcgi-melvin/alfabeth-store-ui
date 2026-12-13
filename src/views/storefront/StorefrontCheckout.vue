@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { isAxiosError } from 'axios'
 import ApiService, { getErrorMessage } from '@/core/ApiService'
-import { formatCurrency, modifiersLabel, resizeImage, roundMoney } from '@/core/helpers'
+import { formatCurrency, modifiersLabel, productImageUrl, resizeImage, roundMoney, useToastService } from '@/core/helpers'
 import { qrUrl } from '@/core/branding'
 import { formatWhen, isOpenAt, openStatus, timeSlots, useNow } from '@/core/hours'
 import { storeLineKey, useStorefront } from '@/stores/storefront'
@@ -19,7 +19,7 @@ const route = useRoute(),
     payment_method: 'cash' as PaymentMethod,
     customer_name: localStorage.getItem('customer_name') ?? '',
     customer_phone: localStorage.getItem('customer_phone') ?? '',
-    customer_email: '',
+    customer_email: localStorage.getItem('customer_email') ?? '',
     address: localStorage.getItem('customer_address') ?? '',
     landmark: localStorage.getItem('customer_landmark') ?? '',
     delivery_zone: localStorage.getItem('customer_zone') ?? '',
@@ -33,7 +33,19 @@ const route = useRoute(),
   }),
   now = useNow(),
   locating = ref(false),
-  proofBusy = ref(false)
+  proofBusy = ref(false),
+  { showToast } = useToastService()
+
+/* ---------- Details saved from an earlier order: shown as one line until the customer edits them ---------- */
+const editingContact = ref(!(form.value.customer_name && form.value.customer_phone))
+const editingAddress = ref(!form.value.address)
+
+/* ---------- Order summary ---------- */
+/** Folded on phones (it sits above the form there); always open on wide screens */
+const summaryOpen = ref(false)
+const itemCount = computed(() => front.cart.reduce((n, l) => n + l.quantity, 0))
+const photoOf = (productId: string) => productImageUrl(front.products.find((p) => p.ID === productId)?.image ?? null)
+const anyPhotos = computed(() => front.cart.some((l) => photoOf(l.product_id)))
 
 /* ---------- When ---------- */
 const openNow = computed(() => isOpenAt(front.shop?.hours, now.value))
@@ -157,12 +169,42 @@ const fee = computed(() => {
 const total = computed(() => roundMoney(front.subtotal + fee.value))
 const belowMinimum = computed(() => !!front.shop && front.subtotal < Number(front.shop.min_order))
 
+/** Field with a problem: outlined in red and scrolled into view */
+const problem = ref<string | null>(null)
+async function fail(field: string, message: string) {
+  error.value = message
+  problem.value = field
+  // Saved details are folded away: open them so the field can be fixed
+  if (['c_name', 'c_phone', 'c_email'].includes(field)) editingContact.value = true
+  if (field === 'c_address' || field === 'c_zone') editingAddress.value = true
+  await nextTick()
+  const el = document.getElementById(field)
+  el?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  el?.focus({ preventScroll: true })
+}
+// Changing anything clears the warning
+watch(
+  form,
+  () => {
+    if (!problem.value) return
+    problem.value = null
+    error.value = ''
+  },
+  { deep: true }
+)
+const phoneDigits = computed(() => form.value.customer_phone.replace(/\D/g, '').length)
+
 async function placeOrder() {
   error.value = ''
-  if (form.value.when === 'later' && !form.value.scheduled_for) return (error.value = 'Choose a time for your order.')
-  if (form.value.fulfillment === 'delivery' && zones.value.length && !zone.value) return (error.value = 'Choose your delivery area.')
+  problem.value = null
+  if (form.value.when === 'later' && !form.value.scheduled_for) return fail('c_when', 'Choose a time for your order.')
+  if (form.value.fulfillment === 'delivery' && zones.value.length && !zone.value) return fail('c_zone', 'Choose your delivery area.')
+  if (form.value.fulfillment === 'delivery' && !form.value.address.trim()) return fail('c_address', 'Enter your delivery address.')
+  if (!form.value.customer_name.trim()) return fail('c_name', 'Enter your name.')
+  if (phoneDigits.value < 7) return fail('c_phone', 'Enter your mobile number so the shop can reach you.')
+  if (form.value.customer_email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.value.customer_email)) return fail('c_email', 'Check your email address.')
   if (form.value.payment_method === 'qr' && !form.value.payment_ref.trim() && !form.value.payment_proof)
-    return (error.value = 'Enter the reference number from your payment receipt, or attach a screenshot.')
+    return fail('c_ref', 'Enter the reference number from your payment receipt, or attach a screenshot.')
   placing.value = true
   try {
     const res = await ApiService.post<{ order: PublicOrder; checkout_url?: string }>(
@@ -196,6 +238,7 @@ async function placeOrder() {
     // Remember contact details on this device to make the next order quicker
     localStorage.setItem('customer_name', form.value.customer_name)
     localStorage.setItem('customer_phone', form.value.customer_phone)
+    if (form.value.customer_email) localStorage.setItem('customer_email', form.value.customer_email)
     if (form.value.payment_method === 'qr' && qr.value) localStorage.setItem('customer_qr_provider', qr.value.provider)
     if (form.value.fulfillment === 'delivery') {
       localStorage.setItem('customer_address', form.value.address)
@@ -218,10 +261,29 @@ async function placeOrder() {
     placing.value = false
   }
 }
+
+async function copyAmount() {
+  try {
+    await navigator.clipboard.writeText(total.value.toFixed(2))
+    showToast('success', 'Amount copied', formatCurrency(total.value))
+  } catch {
+    /* Clipboard blocked: the amount is on screen anyway */
+  }
+}
+
+function clearCart() {
+  if (confirm('Remove everything from your cart?')) front.clear()
+}
+
+const submitLabel = computed(() =>
+  form.value.payment_method === 'online' ? `Pay ${formatCurrency(total.value)}` : `Place order · ${formatCurrency(total.value)}`
+)
+/** Red outline for the field that needs fixing */
+const bad = (field: string) => (problem.value === field ? '!border-red-500 !ring-2 !ring-red-500/20' : '')
 </script>
 
 <template>
-  <div class="mx-auto max-w-4xl">
+  <div class="mx-auto max-w-5xl pb-36 lg:pb-0">
     <RouterLink :to="{ name: 'shop-front', params: { slug: route.params.slug } }" class="mb-4 inline-flex items-center gap-1 text-sm text-surface-500 hover:text-primary">
       <i class="pi pi-arrow-left text-xs"></i> Continue shopping
     </RouterLink>
@@ -232,267 +294,430 @@ async function placeOrder() {
       <RouterLink :to="{ name: 'shop-front', params: { slug: route.params.slug } }"><Button label="Browse products" /></RouterLink>
     </div>
 
-    <div v-else class="grid gap-4 lg:grid-cols-[1fr_360px]">
+    <div v-else class="grid items-start gap-4 lg:grid-cols-[1fr_380px]">
       <!-- Details -->
-      <form id="checkout" class="panel flex flex-col gap-4 p-5" @submit.prevent="placeOrder">
-        <h1 class="text-xl font-semibold tracking-tight">Checkout</h1>
+      <form id="checkout" class="flex min-w-0 flex-col gap-4" novalidate @submit.prevent="placeOrder">
+        <h1 class="hidden text-xl font-semibold tracking-tight lg:block">Checkout</h1>
 
-        <div v-if="front.shop" class="grid gap-2 sm:grid-cols-2">
-          <label
-            v-for="option in ([
-              { value: 'pickup', label: 'Pickup', icon: 'pi pi-shop', help: 'Collect at the shop', enabled: front.shop.pickup_enabled },
-              { value: 'delivery', label: 'Delivery', icon: 'pi pi-truck', help: deliveryHelp, enabled: front.shop.delivery_enabled }
-            ] as const).filter((o) => o.enabled)"
-            :key="option.value"
-            class="flex cursor-pointer items-center gap-3 rounded-xl border p-3 transition-colors"
-            :class="form.fulfillment === option.value ? 'border-primary-400 bg-primary-50 dark:bg-primary-500/10' : 'border-surface-200 dark:border-surface-700'"
-          >
-            <RadioButton v-model="form.fulfillment" :value="option.value" name="fulfillment" />
-            <i :class="option.icon" class="text-surface-500"></i>
-            <span>
-              <span class="block text-sm font-medium">{{ option.label }}</span>
-              <span class="block text-xs text-surface-500">{{ option.help }}</span>
-            </span>
-          </label>
-        </div>
-
-        <Message v-if="closedForOrders" severity="warn" size="small" icon="pi pi-moon">
-          {{ status?.text ?? 'Closed' }}. This shop only takes orders while it's open.
-        </Message>
-        <fieldset v-else-if="front.shop && (front.shop.order_ahead || front.shop.hours)" class="flex flex-col gap-2">
-          <legend class="mb-2 text-sm font-medium">{{ form.fulfillment === 'delivery' ? 'Deliver' : 'Pick up' }}</legend>
-          <div class="grid gap-2 sm:grid-cols-2">
+        <!-- 1. Pickup or delivery, and when -->
+        <section class="panel flex flex-col gap-4 p-4 sm:p-5">
+          <h2 class="flex items-center gap-2 font-semibold">
+            <span class="grid size-6 place-items-center rounded-full bg-primary text-xs text-primary-contrast">1</span>
+            {{ front.shop?.pickup_enabled && front.shop?.delivery_enabled ? 'Pickup or delivery' : form.fulfillment === 'delivery' ? 'Delivery' : 'Pickup' }}
+          </h2>
+          <div v-if="front.shop && front.shop.pickup_enabled && front.shop.delivery_enabled" class="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Pickup or delivery">
             <label
-              v-if="openNow"
-              class="flex cursor-pointer items-center gap-3 rounded-xl border p-3 transition-colors"
-              :class="form.when === 'asap' ? 'border-primary-400 bg-primary-50 dark:bg-primary-500/10' : 'border-surface-200 dark:border-surface-700'"
-            >
-              <RadioButton v-model="form.when" value="asap" name="when" />
-              <i class="pi pi-bolt text-surface-500"></i>
-              <span>
-                <span class="block text-sm font-medium">As soon as possible</span>
-                <span class="block text-xs text-surface-500">{{ readyHint }}</span>
-              </span>
-            </label>
-            <label
-              v-if="front.shop.order_ahead"
-              class="flex cursor-pointer items-center gap-3 rounded-xl border p-3 transition-colors"
-              :class="form.when === 'later' ? 'border-primary-400 bg-primary-50 dark:bg-primary-500/10' : 'border-surface-200 dark:border-surface-700'"
-            >
-              <RadioButton v-model="form.when" value="later" name="when" />
-              <i class="pi pi-calendar text-surface-500"></i>
-              <span>
-                <span class="block text-sm font-medium">Later</span>
-                <span class="block text-xs text-surface-500">{{ openNow ? 'Choose a time' : `${status?.text ?? 'Closed'}` }}</span>
-              </span>
-            </label>
-          </div>
-          <Select
-            v-if="form.when === 'later'"
-            v-model="form.scheduled_for"
-            :options="slotGroups"
-            option-group-label="day"
-            option-group-children="items"
-            option-label="label"
-            option-value="value"
-            placeholder="Choose a time"
-            aria-label="Time"
-            :empty-message="'No times available in the next few days'"
-            scroll-height="18rem"
-            fluid
-          >
-            <template #value="{ value, placeholder }">{{ value ? formatWhen(value, now) : placeholder }}</template>
-          </Select>
-        </fieldset>
-
-        <div class="grid gap-4 sm:grid-cols-2">
-          <div class="flex flex-col gap-2">
-            <label for="c_name" class="text-sm font-medium">Your name</label>
-            <InputText id="c_name" v-model="form.customer_name" maxlength="100" autocomplete="name" required fluid />
-          </div>
-          <div class="flex flex-col gap-2">
-            <label for="c_phone" class="text-sm font-medium">Mobile number</label>
-            <InputText id="c_phone" v-model="form.customer_phone" maxlength="40" type="tel" autocomplete="tel" placeholder="0917 123 4567" required fluid />
-          </div>
-        </div>
-        <template v-if="form.fulfillment === 'delivery'">
-          <div v-if="zones.length" class="flex flex-col gap-2">
-            <label for="c_zone" class="text-sm font-medium">Delivery area</label>
-            <Select
-              v-model="form.delivery_zone"
-              input-id="c_zone"
-              :options="zones"
-              option-label="name"
-              option-value="name"
-              placeholder="Choose your area"
-              :filter="zones.length > 8"
-              fluid
-            >
-              <template #option="{ option }">
-                <span class="flex w-full justify-between gap-3"><span>{{ option.name }}</span><span class="text-surface-500 tabular-nums">{{ option.fee ? formatCurrency(option.fee) : 'Free' }}</span></span>
-              </template>
-            </Select>
-          </div>
-          <div class="flex flex-col gap-2">
-            <label for="c_address" class="text-sm font-medium">Delivery address</label>
-            <Textarea id="c_address" v-model="form.address" maxlength="255" rows="2" autocomplete="street-address" placeholder="House no., street, barangay" required auto-resize fluid />
-          </div>
-          <div class="flex flex-col gap-2">
-            <label for="c_landmark" class="text-sm font-medium">Landmark <span class="text-surface-400">(optional)</span></label>
-            <InputText id="c_landmark" v-model="form.landmark" maxlength="255" placeholder="e.g. Blue gate beside the chapel" fluid />
-          </div>
-          <div class="flex flex-wrap items-center gap-2 text-sm">
-            <template v-if="form.latitude != null">
-              <span class="text-green-700 dark:text-green-400"><i class="pi pi-map-marker mr-1"></i>Your location is pinned for the rider</span>
-              <Button label="Remove" size="small" text severity="secondary" @click="form.latitude = form.longitude = null" />
-            </template>
-            <Button v-else label="Share my location" icon="pi pi-map-marker" size="small" severity="secondary" outlined :loading="locating" @click="useMyLocation" />
-            <span v-if="form.latitude == null" class="text-xs text-surface-500">Optional: helps the rider find you.</span>
-          </div>
-        </template>
-        <div class="flex flex-col gap-2">
-          <label for="c_email" class="text-sm font-medium">Email <span class="text-surface-400">(optional)</span></label>
-          <InputText id="c_email" v-model="form.customer_email" type="email" maxlength="100" autocomplete="email" fluid />
-        </div>
-        <div class="flex flex-col gap-2">
-          <label for="c_note" class="text-sm font-medium">Note for the shop <span class="text-surface-400">(optional)</span></label>
-          <Textarea id="c_note" v-model="form.note" maxlength="500" rows="2" placeholder="e.g. Substitute if out of stock" auto-resize fluid />
-        </div>
-        <fieldset v-if="paymentOptions.length > 1" class="flex flex-col gap-2">
-          <legend class="mb-2 text-sm font-medium">Payment</legend>
-          <div class="grid gap-2" :class="paymentOptions.length > 2 ? 'sm:grid-cols-3' : 'sm:grid-cols-2'">
-            <label
-              v-for="option in paymentOptions"
+              v-for="option in [
+                { value: 'pickup', label: 'Pickup', icon: 'pi pi-shop', help: 'Collect at the shop' },
+                { value: 'delivery', label: 'Delivery', icon: 'pi pi-truck', help: deliveryHelp }
+              ] as const"
               :key="option.value"
-              class="flex cursor-pointer items-center gap-3 rounded-xl border p-3 transition-colors"
-              :class="form.payment_method === option.value ? 'border-primary-400 bg-primary-50 dark:bg-primary-500/10' : 'border-surface-200 dark:border-surface-700'"
+              class="flex cursor-pointer flex-col gap-1 rounded-xl border-2 p-3 transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-primary-500 sm:flex-row sm:items-center sm:gap-3"
+              :class="form.fulfillment === option.value ? 'border-primary bg-primary-50 dark:bg-primary-500/10' : 'border-surface-200 dark:border-surface-700'"
             >
-              <RadioButton v-model="form.payment_method" :value="option.value" name="payment_method" />
-              <i :class="option.icon" class="text-surface-500"></i>
+              <input v-model="form.fulfillment" type="radio" :value="option.value" name="fulfillment" class="sr-only" />
+              <i :class="[option.icon, form.fulfillment === option.value ? 'text-primary' : 'text-surface-500']" class="text-lg"></i>
               <span>
-                <span class="block text-sm font-medium">{{ option.label }}</span>
+                <span class="block text-sm font-semibold">{{ option.label }}</span>
                 <span class="block text-xs text-surface-500">{{ option.help }}</span>
               </span>
             </label>
           </div>
-        </fieldset>
-        <div v-if="form.payment_method === 'qr' && qr" class="flex flex-col gap-3 rounded-xl border border-primary-200 bg-primary-50/50 p-4 dark:border-primary-500/30 dark:bg-primary-500/5">
-          <div v-if="qrCodes.length > 1" class="flex flex-col gap-2">
-            <span id="qr_pick" class="text-sm font-medium">Pay with</span>
-            <div class="flex flex-wrap gap-2" role="radiogroup" aria-labelledby="qr_pick">
-              <Button
-                v-for="c in qrCodes"
-                :key="c.id"
-                :label="c.provider"
-                size="small"
-                rounded
-                role="radio"
-                :aria-checked="qr.id === c.id"
-                :outlined="qr.id !== c.id"
-                :severity="qr.id === c.id ? undefined : 'secondary'"
-                @click="qrChoice = c.id"
-              />
+          <p v-else-if="front.shop" class="flex items-center gap-2 text-sm text-surface-600 dark:text-surface-300">
+            <i :class="form.fulfillment === 'delivery' ? 'pi pi-truck' : 'pi pi-shop'"></i>
+            {{ form.fulfillment === 'delivery' ? `Delivery only · ${deliveryHelp}` : 'Pickup at the shop' }}
+          </p>
+
+          <Message v-if="closedForOrders" severity="warn" size="small" icon="pi pi-moon">
+            {{ status?.text ?? 'Closed' }}. This shop only takes orders while it's open.
+          </Message>
+          <fieldset v-else-if="front.shop && (front.shop.order_ahead || front.shop.hours)" class="flex flex-col gap-2">
+            <legend class="mb-2 text-sm font-medium">When?</legend>
+            <div class="grid grid-cols-2 gap-2">
+              <label
+                v-if="openNow"
+                class="flex cursor-pointer items-center gap-2.5 rounded-xl border p-3 transition-colors"
+                :class="form.when === 'asap' ? 'border-primary bg-primary-50 dark:bg-primary-500/10' : 'border-surface-200 dark:border-surface-700'"
+              >
+                <RadioButton v-model="form.when" value="asap" name="when" />
+                <span class="min-w-0">
+                  <span class="block text-sm font-medium">As soon as possible</span>
+                  <span class="block text-xs text-surface-500">{{ readyHint }}</span>
+                </span>
+              </label>
+              <label
+                v-if="front.shop.order_ahead"
+                class="flex cursor-pointer items-center gap-2.5 rounded-xl border p-3 transition-colors"
+                :class="[form.when === 'later' ? 'border-primary bg-primary-50 dark:bg-primary-500/10' : 'border-surface-200 dark:border-surface-700', { 'col-span-2': !openNow }]"
+              >
+                <RadioButton v-model="form.when" value="later" name="when" />
+                <span class="min-w-0">
+                  <span class="block text-sm font-medium">Schedule</span>
+                  <span class="block text-xs text-surface-500">{{ openNow ? 'Choose a time' : `${status?.text ?? 'Closed'}` }}</span>
+                </span>
+              </label>
+            </div>
+            <Select
+              v-if="form.when === 'later'"
+              v-model="form.scheduled_for"
+              label-id="c_when"
+              :options="slotGroups"
+              option-group-label="day"
+              option-group-children="items"
+              option-label="label"
+              option-value="value"
+              placeholder="Choose a time"
+              aria-label="Time"
+              :empty-message="'No times available in the next few days'"
+              scroll-height="18rem"
+              fluid
+              :class="bad('c_when')"
+            >
+              <template #value="{ value, placeholder }">{{ value ? formatWhen(value, now) : placeholder }}</template>
+            </Select>
+          </fieldset>
+
+          <!-- Where to deliver -->
+          <template v-if="form.fulfillment === 'delivery'">
+            <div v-if="!editingAddress" class="flex items-start gap-3 rounded-xl bg-surface-50 p-3 text-sm dark:bg-surface-800/60">
+              <i class="pi pi-map-marker mt-0.5 text-primary"></i>
+              <div class="min-w-0 flex-1">
+                <div class="font-medium">{{ form.address }}</div>
+                <div v-if="form.landmark" class="text-xs text-surface-500">Near {{ form.landmark }}</div>
+                <div v-if="zone" class="text-xs text-surface-500">{{ zone.name }} · {{ zone.fee ? formatCurrency(zone.fee) : 'Free delivery' }}</div>
+                <div v-else-if="zones.length" class="text-xs font-medium text-amber-700 dark:text-amber-400">Choose your delivery area</div>
+              </div>
+              <Button label="Change" size="small" text @click="editingAddress = true" />
+            </div>
+            <template v-else>
+              <div v-if="zones.length" class="flex flex-col gap-2">
+                <label for="c_zone" class="text-sm font-medium">Delivery area</label>
+                <Select
+                  v-model="form.delivery_zone"
+                  input-id="c_zone"
+                  label-id="c_zone"
+                  :options="zones"
+                  option-label="name"
+                  option-value="name"
+                  placeholder="Choose your area"
+                  :filter="zones.length > 8"
+                  fluid
+                  :class="bad('c_zone')"
+                >
+                  <template #option="{ option }">
+                    <span class="flex w-full justify-between gap-3"><span>{{ option.name }}</span><span class="text-surface-500 tabular-nums">{{ option.fee ? formatCurrency(option.fee) : 'Free' }}</span></span>
+                  </template>
+                </Select>
+              </div>
+              <div class="flex flex-col gap-2">
+                <label for="c_address" class="text-sm font-medium">Delivery address</label>
+                <Textarea
+                  id="c_address"
+                  v-model="form.address"
+                  maxlength="255"
+                  rows="2"
+                  autocomplete="street-address"
+                  placeholder="House no., street, barangay"
+                  auto-resize
+                  fluid
+                  :class="bad('c_address')"
+                />
+              </div>
+              <div class="flex flex-col gap-2">
+                <label for="c_landmark" class="text-sm font-medium">Landmark <span class="font-normal text-surface-400">(optional)</span></label>
+                <InputText id="c_landmark" v-model="form.landmark" maxlength="255" placeholder="e.g. Blue gate beside the chapel" fluid />
+              </div>
+            </template>
+            <div class="flex flex-wrap items-center gap-2 text-sm">
+              <template v-if="form.latitude != null">
+                <span class="text-green-700 dark:text-green-400"><i class="pi pi-check-circle mr-1"></i>Your location is pinned for the rider</span>
+                <Button label="Remove" size="small" text severity="secondary" @click="form.latitude = form.longitude = null" />
+              </template>
+              <template v-else>
+                <Button label="Share my location" icon="pi pi-map-marker" size="small" severity="secondary" outlined :loading="locating" @click="useMyLocation" />
+                <span class="text-xs text-surface-500">Optional: helps the rider find you.</span>
+              </template>
+            </div>
+          </template>
+        </section>
+
+        <!-- 2. Contact -->
+        <section class="panel flex flex-col gap-4 p-4 sm:p-5">
+          <h2 class="flex items-center gap-2 font-semibold">
+            <span class="grid size-6 place-items-center rounded-full bg-primary text-xs text-primary-contrast">2</span>
+            Your details
+          </h2>
+          <div v-if="!editingContact" class="flex items-center gap-3 rounded-xl bg-surface-50 p-3 text-sm dark:bg-surface-800/60">
+            <i class="pi pi-user text-primary"></i>
+            <div class="min-w-0 flex-1">
+              <div class="font-medium">{{ form.customer_name }}</div>
+              <div class="truncate text-xs text-surface-500 tabular-nums">{{ form.customer_phone }}<template v-if="form.customer_email"> · {{ form.customer_email }}</template></div>
+            </div>
+            <Button label="Change" size="small" text @click="editingContact = true" />
+          </div>
+          <template v-else>
+            <div class="grid gap-4 sm:grid-cols-2">
+              <div class="flex flex-col gap-2">
+                <label for="c_name" class="text-sm font-medium">Your name</label>
+                <InputText id="c_name" v-model="form.customer_name" maxlength="100" autocomplete="name" fluid :class="bad('c_name')" />
+              </div>
+              <div class="flex flex-col gap-2">
+                <label for="c_phone" class="text-sm font-medium">Mobile number</label>
+                <InputText
+                  id="c_phone"
+                  v-model="form.customer_phone"
+                  maxlength="40"
+                  type="tel"
+                  inputmode="tel"
+                  autocomplete="tel"
+                  placeholder="0917 123 4567"
+                  fluid
+                  :class="bad('c_phone')"
+                />
+              </div>
+            </div>
+            <div class="flex flex-col gap-2">
+              <label for="c_email" class="text-sm font-medium">Email <span class="font-normal text-surface-400">(optional, for order updates)</span></label>
+              <InputText id="c_email" v-model="form.customer_email" type="email" inputmode="email" maxlength="100" autocomplete="email" fluid :class="bad('c_email')" />
+            </div>
+          </template>
+          <div class="flex flex-col gap-2">
+            <label for="c_note" class="text-sm font-medium">Note for the shop <span class="font-normal text-surface-400">(optional)</span></label>
+            <Textarea id="c_note" v-model="form.note" maxlength="500" rows="2" placeholder="Anything the shop should know" auto-resize fluid />
+            <div class="flex flex-wrap gap-1.5">
+              <template v-for="hint in ['Substitute if out of stock', form.fulfillment === 'delivery' ? 'Call when you arrive' : 'Text me when ready', 'No plastic bags please']" :key="hint">
+                <button
+                  v-if="!form.note.includes(hint)"
+                  type="button"
+                  class="rounded-full border border-surface-200 px-2.5 py-1 text-xs text-surface-600 hover:border-primary-300 hover:text-primary dark:border-surface-700 dark:text-surface-300"
+                  @click="form.note = form.note.trim() ? `${form.note.trim()}. ${hint}` : hint"
+                >
+                  + {{ hint }}
+                </button>
+              </template>
             </div>
           </div>
-          <div class="flex flex-wrap items-start gap-4">
-            <a :href="qrUrl(qr.image) ?? undefined" target="_blank" class="block size-40 shrink-0 overflow-hidden rounded-xl border border-surface-200 bg-white p-1">
-              <img :src="qrUrl(qr.image) ?? undefined" :alt="`${qr.provider} QR code`" class="size-full object-contain" />
-            </a>
-            <ol class="flex min-w-0 flex-1 list-decimal flex-col gap-1.5 pl-4 text-sm">
-              <li>Open {{ qr.provider === 'QR Ph' || qr.provider === 'Other' ? 'your bank or e-wallet app' : qr.provider }} and scan this code<span class="text-surface-500"> (or save it and upload it in the app)</span>.</li>
-              <li>Pay exactly <strong class="tabular-nums">{{ formatCurrency(total) }}</strong>.</li>
-              <li>Enter the reference number below, or attach a screenshot.</li>
-            </ol>
+        </section>
+
+        <!-- 3. Payment -->
+        <section class="panel flex flex-col gap-4 p-4 sm:p-5">
+          <h2 class="flex items-center gap-2 font-semibold">
+            <span class="grid size-6 place-items-center rounded-full bg-primary text-xs text-primary-contrast">3</span>
+            Payment
+          </h2>
+          <div
+            v-if="paymentOptions.length > 1"
+            class="grid gap-2"
+            :class="paymentOptions.length > 2 ? 'sm:grid-cols-3' : 'grid-cols-2'"
+            role="radiogroup"
+            aria-label="Payment"
+          >
+            <label
+              v-for="option in paymentOptions"
+              :key="option.value"
+              class="flex cursor-pointer items-center gap-3 rounded-xl border-2 p-3 transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-primary-500"
+              :class="form.payment_method === option.value ? 'border-primary bg-primary-50 dark:bg-primary-500/10' : 'border-surface-200 dark:border-surface-700'"
+            >
+              <input v-model="form.payment_method" type="radio" :value="option.value" name="payment_method" class="sr-only" />
+              <i :class="[option.icon, form.payment_method === option.value ? 'text-primary' : 'text-surface-500']" class="text-lg"></i>
+              <span class="min-w-0">
+                <span class="block text-sm font-semibold">{{ option.label }}</span>
+                <span class="block text-xs text-surface-500">{{ option.help }}</span>
+              </span>
+            </label>
           </div>
-          <p v-if="qr.label" class="text-xs text-surface-600 dark:text-surface-300"><i class="pi pi-user mr-1"></i>Pay to: {{ qr.provider }} · {{ qr.label }}</p>
-          <div class="grid gap-3 sm:grid-cols-2">
-            <div class="flex flex-col gap-2">
-              <label for="c_ref" class="text-sm font-medium">Reference number</label>
-              <InputText id="c_ref" v-model="form.payment_ref" maxlength="60" inputmode="numeric" autocomplete="off" placeholder="e.g. 1012 345 678901" fluid />
+
+          <div v-if="form.payment_method === 'qr' && qr" class="flex flex-col gap-3 rounded-xl border border-primary-200 bg-primary-50/50 p-4 dark:border-primary-500/30 dark:bg-primary-500/5">
+            <div v-if="qrCodes.length > 1" class="flex flex-col gap-2">
+              <span id="qr_pick" class="text-sm font-medium">Pay with</span>
+              <div class="flex flex-wrap gap-2" role="radiogroup" aria-labelledby="qr_pick">
+                <Button
+                  v-for="c in qrCodes"
+                  :key="c.id"
+                  :label="c.provider"
+                  size="small"
+                  rounded
+                  role="radio"
+                  :aria-checked="qr.id === c.id"
+                  :outlined="qr.id !== c.id"
+                  :severity="qr.id === c.id ? undefined : 'secondary'"
+                  @click="qrChoice = c.id"
+                />
+              </div>
             </div>
-            <div class="flex flex-col gap-2">
-              <span class="text-sm font-medium">Screenshot <span class="font-normal text-surface-400">(optional)</span></span>
-              <div class="flex items-center gap-2">
-                <label class="cursor-pointer">
-                  <input type="file" accept="image/*" class="sr-only" @change="onProofPicked" />
-                  <span class="inline-flex items-center gap-2 rounded-lg border border-surface-300 px-3 py-2 text-sm hover:border-primary-400 dark:border-surface-600">
-                    <i :class="proofBusy ? 'pi pi-spin pi-spinner' : form.payment_proof ? 'pi pi-check text-green-600' : 'pi pi-image'"></i>
-                    {{ form.payment_proof ? 'Attached' : 'Attach' }}
-                  </span>
-                </label>
-                <Button v-if="form.payment_proof" label="Remove" size="small" text severity="secondary" @click="form.payment_proof = null" />
+            <div class="flex flex-wrap items-start gap-4">
+              <div class="flex shrink-0 flex-col items-center gap-1.5">
+                <a :href="qrUrl(qr.image) ?? undefined" target="_blank" rel="noopener" class="block size-44 overflow-hidden rounded-xl border border-surface-200 bg-white p-1">
+                  <img :src="qrUrl(qr.image) ?? undefined" :alt="`${qr.provider} QR code`" class="size-full object-contain" />
+                </a>
+                <a :href="qrUrl(qr.image) ?? undefined" target="_blank" rel="noopener" download class="text-xs text-primary hover:underline">
+                  <i class="pi pi-download mr-1 text-[10px]"></i>Open or save QR
+                </a>
+              </div>
+              <ol class="flex min-w-0 flex-1 list-decimal flex-col gap-2 pl-4 text-sm">
+                <li>Open {{ qr.provider === 'QR Ph' || qr.provider === 'Other' ? 'your bank or e-wallet app' : qr.provider }} and scan this code<span class="text-surface-500"> (or save it and upload it in the app)</span>.</li>
+                <li>
+                  Pay exactly
+                  <button
+                    type="button"
+                    class="inline-flex items-center gap-1 rounded-md bg-surface-0 px-1.5 py-0.5 font-bold tabular-nums ring-1 ring-surface-200 hover:ring-primary-300 dark:bg-surface-900 dark:ring-surface-700"
+                    :aria-label="`Copy amount ${formatCurrency(total)}`"
+                    v-tooltip.top="'Copy amount'"
+                    @click="copyAmount"
+                  >
+                    {{ formatCurrency(total) }}<i class="pi pi-copy text-[10px] text-surface-400"></i>
+                  </button>
+                </li>
+                <li>Enter the reference number below, or attach a screenshot.</li>
+              </ol>
+            </div>
+            <p v-if="qr.label" class="text-xs text-surface-600 dark:text-surface-300"><i class="pi pi-user mr-1"></i>Pay to: {{ qr.provider }} · {{ qr.label }}</p>
+            <div class="grid gap-3 sm:grid-cols-2">
+              <div class="flex flex-col gap-2">
+                <label for="c_ref" class="text-sm font-medium">Reference number</label>
+                <InputText id="c_ref" v-model="form.payment_ref" maxlength="60" inputmode="numeric" autocomplete="off" placeholder="e.g. 1012 345 678901" fluid :class="bad('c_ref')" />
+              </div>
+              <div class="flex flex-col gap-2">
+                <span class="text-sm font-medium">Screenshot <span class="font-normal text-surface-400">(optional)</span></span>
+                <div class="flex items-center gap-2">
+                  <img v-if="form.payment_proof" :src="form.payment_proof" alt="Payment screenshot" class="size-10 rounded-md border border-surface-200 object-cover dark:border-surface-700" />
+                  <label class="cursor-pointer">
+                    <input type="file" accept="image/*" class="sr-only" @change="onProofPicked" />
+                    <span class="inline-flex items-center gap-2 rounded-lg border border-surface-300 bg-surface-0 px-3 py-2 text-sm hover:border-primary-400 dark:border-surface-600 dark:bg-surface-900">
+                      <i :class="proofBusy ? 'pi pi-spin pi-spinner' : form.payment_proof ? 'pi pi-refresh' : 'pi pi-image'"></i>
+                      {{ form.payment_proof ? 'Replace' : 'Attach' }}
+                    </span>
+                  </label>
+                  <Button v-if="form.payment_proof" label="Remove" size="small" text severity="secondary" @click="form.payment_proof = null" />
+                </div>
               </div>
             </div>
           </div>
-        </div>
-        <p class="text-xs text-surface-500">
-          <template v-if="form.payment_method === 'qr'">
-            <i class="pi pi-info-circle mr-1"></i>The shop checks your payment, then accepts your order. You can follow it on the next page.
-          </template>
-          <template v-else-if="form.payment_method === 'online'">
-            <i class="pi pi-lock mr-1"></i>You'll pay securely on PayMongo, then come back here to track your order.
-          </template>
-          <template v-else>
-            <i class="pi pi-wallet mr-1"></i>Pay in cash on {{ form.fulfillment === 'delivery' ? 'delivery' : 'pickup' }}. The shop will confirm your order first.
-          </template>
-        </p>
+          <p class="text-xs text-surface-500">
+            <template v-if="form.payment_method === 'qr'">
+              <i class="pi pi-info-circle mr-1"></i>The shop checks your payment, then accepts your order. You can follow it on the next page.
+            </template>
+            <template v-else-if="form.payment_method === 'online'">
+              <i class="pi pi-lock mr-1"></i>You'll pay securely on PayMongo, then come back here to track your order.
+            </template>
+            <template v-else>
+              <i class="pi pi-wallet mr-1"></i>Pay in cash on {{ form.fulfillment === 'delivery' ? 'delivery' : 'pickup' }}. The shop will confirm your order first.
+            </template>
+          </p>
+        </section>
       </form>
 
-      <!-- Summary -->
-      <aside class="panel flex h-fit flex-col gap-3 p-5 lg:sticky lg:top-20">
-        <h2 class="font-semibold">Your order</h2>
-        <ul class="flex flex-col gap-3">
-          <li v-for="(line, i) in front.cart" :key="storeLineKey(line)" class="flex items-start gap-3 text-sm">
-            <div class="min-w-0 flex-1">
-              <div class="font-medium">{{ line.name }}<span v-if="!line.is_default" class="text-surface-500"> ({{ line.unit_name }})</span></div>
-              <div v-if="line.modifiers?.length || line.note" class="text-xs text-primary-700 dark:text-primary-300">
-                {{ modifiersLabel(line.modifiers, line.note) }}
+      <!-- Summary: folded above the form on phones, beside it on wide screens -->
+      <aside class="panel order-first flex flex-col gap-3 p-4 sm:p-5 lg:sticky lg:top-20 lg:order-none">
+        <button
+          type="button"
+          class="flex items-center justify-between gap-3 text-left lg:pointer-events-none"
+          :aria-expanded="summaryOpen"
+          aria-controls="order-lines"
+          @click="summaryOpen = !summaryOpen"
+        >
+          <span>
+            <span class="block font-semibold">Your order</span>
+            <span class="block text-xs text-surface-500">{{ itemCount }} {{ itemCount === 1 ? 'item' : 'items' }}<span class="lg:hidden"> · {{ summaryOpen ? 'Hide' : 'Show' }}</span></span>
+          </span>
+          <span class="flex items-center gap-2 lg:hidden">
+            <span class="font-bold text-primary tabular-nums">{{ formatCurrency(total) }}</span>
+            <i class="pi text-xs text-surface-400" :class="summaryOpen ? 'pi-chevron-up' : 'pi-chevron-down'"></i>
+          </span>
+        </button>
+
+        <div id="order-lines" class="flex-col gap-3" :class="summaryOpen ? 'flex' : 'hidden lg:flex'">
+          <ul class="scroll-thin -mx-1 flex max-h-[45vh] flex-col gap-3 overflow-y-auto px-1">
+            <li v-for="(line, i) in front.cart" :key="storeLineKey(line)" class="flex items-start gap-3 text-sm">
+              <div v-if="anyPhotos" class="size-11 shrink-0 overflow-hidden rounded-lg bg-surface-100 dark:bg-surface-800">
+                <img v-if="photoOf(line.product_id)" :src="photoOf(line.product_id)!" alt="" loading="lazy" class="size-full object-cover" />
               </div>
-              <div class="text-xs text-surface-500 tabular-nums">{{ formatCurrency(line.price) }} each</div>
-            </div>
-            <div class="flex items-center gap-1">
-              <Button icon="pi pi-minus" size="small" text rounded severity="secondary" :aria-label="`One less ${line.name}`" @click="front.setQuantity(i, line.quantity - 1)" />
-              <span class="w-6 text-center tabular-nums">{{ line.quantity }}</span>
-              <Button
-                icon="pi pi-plus"
-                size="small"
-                text
-                rounded
-                severity="secondary"
-                :disabled="line.quantity >= front.maxQuantity(line.product_id, line.unit_id, i)"
-                :aria-label="`One more ${line.name}`"
-                @click="front.setQuantity(i, line.quantity + 1)"
-              />
-            </div>
-            <div class="w-20 text-right font-medium tabular-nums">{{ formatCurrency(line.price * line.quantity) }}</div>
-          </li>
-        </ul>
-        <div class="flex flex-col gap-1 border-t border-dashed border-surface-300 pt-3 text-sm dark:border-surface-700">
-          <div class="flex justify-between"><span class="text-surface-500">Subtotal</span><span class="tabular-nums">{{ formatCurrency(front.subtotal) }}</span></div>
-          <div v-if="form.fulfillment === 'delivery'" class="flex justify-between">
-            <span class="text-surface-500">Delivery<template v-if="zone"> · {{ zone.name }}</template></span>
-            <span class="tabular-nums">{{ zones.length && !zone ? 'Choose area' : formatCurrency(fee) }}</span>
+              <div class="min-w-0 flex-1">
+                <div class="leading-snug font-medium">{{ line.name }}<span v-if="!line.is_default" class="text-surface-500"> ({{ line.unit_name }})</span></div>
+                <div v-if="line.modifiers?.length || line.note" class="text-xs text-primary-700 dark:text-primary-300">
+                  {{ modifiersLabel(line.modifiers, line.note) }}
+                </div>
+                <div class="mt-1 flex items-center justify-between gap-2">
+                  <div class="flex items-center rounded-full border border-surface-200 dark:border-surface-700" role="group" :aria-label="`${line.name}: ${line.quantity}`">
+                    <button
+                      type="button"
+                      class="grid size-7 place-items-center rounded-full text-surface-500 hover:bg-surface-100 hover:text-surface-800 dark:hover:bg-surface-800 dark:hover:text-surface-100"
+                      :aria-label="line.quantity <= 1 ? `Remove ${line.name}` : `One less ${line.name}`"
+                      @click="front.setQuantity(i, line.quantity - 1)"
+                    >
+                      <i :class="line.quantity <= 1 ? 'pi pi-trash' : 'pi pi-minus'" class="text-[10px]"></i>
+                    </button>
+                    <span class="min-w-6 text-center text-sm font-semibold tabular-nums">{{ line.quantity }}</span>
+                    <button
+                      type="button"
+                      class="grid size-7 place-items-center rounded-full text-surface-500 hover:bg-surface-100 hover:text-surface-800 disabled:opacity-40 dark:hover:bg-surface-800 dark:hover:text-surface-100"
+                      :disabled="line.quantity >= front.maxQuantity(line.product_id, line.unit_id, i)"
+                      :aria-label="`One more ${line.name}`"
+                      @click="front.setQuantity(i, line.quantity + 1)"
+                    >
+                      <i class="pi pi-plus text-[10px]"></i>
+                    </button>
+                  </div>
+                  <span class="font-semibold tabular-nums">{{ formatCurrency(line.price * line.quantity) }}</span>
+                </div>
+              </div>
+            </li>
+          </ul>
+          <div class="flex items-center justify-between text-xs">
+            <RouterLink :to="{ name: 'shop-front', params: { slug: route.params.slug } }" class="text-primary hover:underline"><i class="pi pi-plus mr-1 text-[10px]"></i>Add more items</RouterLink>
+            <button type="button" class="text-surface-500 hover:text-red-600" @click="clearCart">Clear cart</button>
           </div>
-          <div v-if="form.when === 'later' && form.scheduled_for" class="flex justify-between">
-            <span class="text-surface-500">{{ form.fulfillment === 'delivery' ? 'Delivery' : 'Pickup' }} time</span><span>{{ formatWhen(form.scheduled_for, now) }}</span>
+          <div class="flex flex-col gap-1.5 border-t border-dashed border-surface-300 pt-3 text-sm dark:border-surface-700">
+            <div class="flex justify-between"><span class="text-surface-500">Subtotal</span><span class="tabular-nums">{{ formatCurrency(front.subtotal) }}</span></div>
+            <div v-if="form.fulfillment === 'delivery'" class="flex justify-between">
+              <span class="text-surface-500">Delivery<template v-if="zone"> · {{ zone.name }}</template></span>
+              <span class="tabular-nums">{{ zones.length && !zone ? 'Choose area' : fee ? formatCurrency(fee) : 'Free' }}</span>
+            </div>
+            <div v-if="form.when === 'later' && form.scheduled_for" class="flex justify-between">
+              <span class="text-surface-500">{{ form.fulfillment === 'delivery' ? 'Delivery' : 'Pickup' }} time</span><span>{{ formatWhen(form.scheduled_for, now) }}</span>
+            </div>
+            <div class="flex justify-between text-base font-bold"><span>Total</span><span class="text-primary tabular-nums">{{ formatCurrency(total) }}</span></div>
           </div>
-          <div class="flex justify-between text-base font-bold"><span>Total</span><span class="text-primary tabular-nums">{{ formatCurrency(total) }}</span></div>
         </div>
         <Message v-if="belowMinimum" severity="warn" size="small">
           Minimum order is {{ formatCurrency(front.shop?.min_order) }}. Add {{ formatCurrency((front.shop?.min_order ?? 0) - front.subtotal) }} more.
         </Message>
+        <!-- Wide screens: the button lives here; phones get the bar at the bottom -->
+        <div class="hidden flex-col gap-3 lg:flex">
+          <Message v-if="error" severity="error" size="small" icon="pi pi-exclamation-circle">{{ error }}</Message>
+          <Button
+            type="submit"
+            form="checkout"
+            :label="submitLabel"
+            :icon="form.payment_method === 'online' ? 'pi pi-lock' : 'pi pi-check'"
+            size="large"
+            :loading="placing"
+            :disabled="belowMinimum || closedForOrders"
+            fluid
+          />
+        </div>
+      </aside>
+    </div>
+
+    <!-- Phones: place the order from anywhere on the page -->
+    <div
+      v-if="front.cart.length"
+      class="fixed inset-x-0 bottom-0 z-10 border-t border-surface-200 bg-surface-0/95 p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur lg:hidden dark:border-surface-800 dark:bg-surface-900/95"
+    >
+      <div class="mx-auto flex max-w-xl flex-col gap-2">
         <Message v-if="error" severity="error" size="small" icon="pi pi-exclamation-circle">{{ error }}</Message>
         <Button
           type="submit"
           form="checkout"
-          :label="form.payment_method === 'online' ? `Pay ${formatCurrency(total)}` : 'Place order'"
+          :label="submitLabel"
           :icon="form.payment_method === 'online' ? 'pi pi-lock' : 'pi pi-check'"
           size="large"
           :loading="placing"
           :disabled="belowMinimum || closedForOrders"
           fluid
+          class="!rounded-xl"
         />
-      </aside>
+      </div>
     </div>
   </div>
 </template>
