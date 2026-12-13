@@ -12,8 +12,10 @@ const props = withDefaults(
     compact?: boolean
     /** Show the barcode line (off for shops that don't scan, e.g. cafés) */
     showBarcode?: boolean
+    /** One line: thumbnail, name and prices side by side (list layout) */
+    row?: boolean
   }>(),
-  { editable: true, compact: false, showBarcode: true }
+  { editable: true, compact: false, showBarcode: true, row: false }
 )
 const emit = defineEmits<{ add: [product: Product]; settings: [product: Product] }>()
 
@@ -55,7 +57,74 @@ const low = computed(() => tracked.value && stock.value > 0 && stock.value <= Nu
 </script>
 
 <template>
+  <!-- List layout: one product per line -->
   <div
+    v-if="row"
+    role="button"
+    :tabindex="hasPrice ? 0 : -1"
+    :aria-disabled="!hasPrice"
+    class="group relative flex items-center gap-3 rounded-xl border border-surface-200 bg-surface-0 p-2 pr-3 text-left transition-colors outline-none dark:border-surface-800 dark:bg-surface-900"
+    :class="
+      hasPrice
+        ? 'cursor-pointer hover:border-primary-300 hover:bg-primary-50/40 focus-visible:ring-2 focus-visible:ring-primary-500 active:scale-[0.99] dark:hover:border-primary-700 dark:hover:bg-primary-500/5'
+        : 'opacity-70'
+    "
+    @click="hasPrice && emit('add', product)"
+    @keydown.enter.prevent="hasPrice && emit('add', product)"
+  >
+    <div
+      class="relative grid size-11 shrink-0 place-items-center overflow-hidden rounded-lg text-sm font-bold"
+      :class="photo ? 'bg-surface-100 dark:bg-surface-800' : tint"
+    >
+      <img v-if="photo" :src="photo" alt="" loading="lazy" class="absolute inset-0 size-full object-cover" />
+      <template v-else>{{ initials }}</template>
+    </div>
+    <div class="min-w-0 flex-1">
+      <div class="truncate text-sm font-semibold">{{ product.name }}</div>
+      <div class="flex items-center gap-2 text-[11px] text-surface-400">
+        <span v-if="showBarcode && product.barcode" class="truncate font-mono">{{ product.barcode }}</span>
+        <span
+          v-if="tracked"
+          class="shrink-0 font-semibold tabular-nums"
+          :class="stock <= 0 ? 'text-red-600 dark:text-red-400' : low ? 'text-amber-700 dark:text-amber-400' : ''"
+        >
+          {{ stock <= 0 ? 'Out of stock' : `${formatStock(stock, product.base_unit)} left` }}
+        </span>
+        <span v-if="product.calories != null" class="shrink-0 tabular-nums">{{ product.calories }} kcal</span>
+      </div>
+    </div>
+    <div class="flex shrink-0 flex-col items-end">
+      <template v-if="hasPrice && mainUnit">
+        <span class="text-sm font-bold text-primary tabular-nums">
+          {{ formatCurrency(mainUnit.price) }}<span class="text-xs font-medium text-surface-400"> /{{ unitSuffix(mainUnit.name) }}</span>
+        </span>
+        <span v-if="product.units.length > 1" class="text-[11px] text-surface-400">+{{ product.units.length - 1 }} more</span>
+      </template>
+      <Tag v-else value="No price set" severity="warn" class="!text-[11px]" />
+    </div>
+    <ProductInfoButton
+      v-if="hasInfo"
+      :name="product.name"
+      :description="product.description"
+      :calories="product.calories"
+      class="!size-7 shrink-0"
+    />
+    <Button
+      v-if="editable"
+      icon="pi pi-pencil"
+      severity="secondary"
+      size="small"
+      text
+      rounded
+      class="shrink-0 opacity-0 transition-opacity group-hover:opacity-100 focus:opacity-100"
+      aria-label="Edit product"
+      v-tooltip.top="'Edit product'"
+      @click.stop="emit('settings', product)"
+    />
+  </div>
+
+  <div
+    v-else
     role="button"
     :tabindex="hasPrice ? 0 : -1"
     :aria-disabled="!hasPrice"
