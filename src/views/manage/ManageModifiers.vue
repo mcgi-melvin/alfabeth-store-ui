@@ -4,14 +4,19 @@ import { useConfirm } from 'primevue/useconfirm'
 import ApiService, { getErrorMessage } from '@/core/ApiService'
 import { formatCurrency, useToastService } from '@/core/helpers'
 import { useStore } from '@/stores/store'
-import type { ModifierGroup, Product } from '@/core/types'
+import type { ModifierGroup, Product, ShowOn } from '@/core/types'
 
 interface OptionDraft {
   ID?: string
   name: string
   price: number | null
+  /** How many of it one item can have (only for "Pick several" groups) */
+  max_quantity: number | null
   is_default: boolean
   available: boolean
+  /** Which of the group's products offer it */
+  show_on: ShowOn
+  product_ids: string[]
 }
 interface GroupDraft {
   name: string
@@ -35,7 +40,7 @@ const blank = (): GroupDraft => ({
   required: false,
   multiple: false,
   max: null,
-  options: [{ name: '', price: null, is_default: false, available: true }],
+  options: [{ name: '', price: null, max_quantity: 1, is_default: false, available: true, show_on: 'all', product_ids: [] }],
   product_ids: []
 })
 const editor = ref<{ visible: boolean; saving: boolean; item: ModifierGroup | null; form: GroupDraft }>({
@@ -46,7 +51,7 @@ const editor = ref<{ visible: boolean; saving: boolean; item: ModifierGroup | nu
 })
 
 /** Common café and eatery groups to start from */
-const opt = (name: string, price = 0, is_default = false): OptionDraft => ({ name, price, is_default, available: true })
+const opt = (name: string, price = 0, is_default = false, max_quantity = 1): OptionDraft => ({ name, price, max_quantity, is_default, available: true, show_on: 'all', product_ids: [] })
 const TEMPLATES: { label: string; icon: string; form: Omit<GroupDraft, 'product_ids'> }[] = [
   {
     label: 'Size',
@@ -88,7 +93,7 @@ const TEMPLATES: { label: string; icon: string; form: Omit<GroupDraft, 'product_
       required: false,
       multiple: true,
       max: null,
-      options: [opt('Extra shot', 30), opt('Whipped cream', 15), opt('Vanilla syrup', 20), opt('Caramel drizzle', 20)]
+      options: [opt('Extra shot', 30, false, 3), opt('Whipped cream', 15), opt('Vanilla syrup', 20), opt('Caramel drizzle', 20)]
     }
   },
   {
@@ -99,7 +104,7 @@ const TEMPLATES: { label: string; icon: string; form: Omit<GroupDraft, 'product_
       required: false,
       multiple: true,
       max: null,
-      options: [opt('Extra rice', 20), opt('Fried egg', 15), opt('Extra sauce', 10), opt('Upsize drink', 25)]
+      options: [opt('Extra rice', 20, false, 5), opt('Fried egg', 15, false, 3), opt('Extra sauce', 10, false, 3), opt('Upsize drink', 25)]
     }
   }
 ]
@@ -132,17 +137,46 @@ const open = (item: ModifierGroup | null = null, template?: Omit<GroupDraft, 'pr
         required: item.min_select > 0,
         multiple: item.max_select !== 1,
         max: item.max_select > 1 ? item.max_select : null,
-        options: item.options.map((o) => ({ ...o })),
+        options: item.options.map((o) => ({ ...o, show_on: o.show_on ?? 'all', product_ids: [...(o.product_ids ?? [])] })),
         product_ids: [...(item.product_ids ?? [])]
       }
     : template
       ? { ...structuredClone(template), product_ids: [] }
       : blank()
   editor.value = { visible: true, saving: false, item, form }
+  // Open the panel for options that are already limited, so it's visible what they do
+  showOnOpen.value = new Set(form.options.flatMap((o, i) => (o.show_on !== 'all' ? [i] : [])))
 }
 
-const addOption = () => editor.value.form.options.push({ name: '', price: null, is_default: false, available: true })
-const removeOption = (index: number) => editor.value.form.options.splice(index, 1)
+/** Options whose "Show on" panel is open (by row index) */
+const showOnOpen = ref<Set<number>>(new Set())
+const toggleShowOn = (index: number) => {
+  const open = new Set(showOnOpen.value)
+  if (open.has(index)) open.delete(index)
+  else open.add(index)
+  showOnOpen.value = open
+}
+const SHOW_ON_CHOICES: { label: string; value: ShowOn }[] = [
+  { label: 'All products', value: 'all' },
+  { label: 'Only these', value: 'only' },
+  { label: 'All except', value: 'except' }
+]
+/** An option can only be limited to products the group is on */
+const groupProductOptions = computed(() => productOptions.value.filter((p) => editor.value.form.product_ids.includes(p.value)))
+/** The option's products that are still in the group */
+const optionProducts = (o: OptionDraft) => o.product_ids.filter((id) => editor.value.form.product_ids.includes(id))
+const showOnText = (o: { show_on?: ShowOn; product_ids?: string[] }) => {
+  const n = o.product_ids?.length ?? 0
+  if (o.show_on === 'only') return `only on ${n} product${n === 1 ? '' : 's'}`
+  if (o.show_on === 'except') return `not on ${n} product${n === 1 ? '' : 's'}`
+  return ''
+}
+
+const addOption = () => editor.value.form.options.push({ name: '', price: null, max_quantity: 1, is_default: false, available: true, show_on: 'all', product_ids: [] })
+const removeOption = (index: number) => {
+  editor.value.form.options.splice(index, 1)
+  showOnOpen.value = new Set()
+}
 
 /** One-pick groups have at most one pre-selected option */
 const toggleDefault = (option: OptionDraft) => {
@@ -163,13 +197,24 @@ async function save() {
   const options = form.options.filter((o) => o.name.trim())
   if (!form.name.trim()) return showToast('warn', 'Name needed', 'Give the group a name, e.g. Size or Toppings')
   if (!options.length) return showToast('warn', 'No options', 'Add at least one option')
+  const unlisted = options.find((o) => o.show_on === 'only' && !optionProducts(o).length)
+  if (unlisted) return showToast('warn', 'Choose products', `Pick the products ${unlisted.name.trim()} shows on, or set it to All products`)
   editor.value.saving = true
   try {
     const body = {
       name: form.name,
       required: form.required,
       max_select: form.multiple ? (form.max ?? 0) : 1,
-      options: options.map((o) => ({ ...o, name: o.name.trim(), price: o.price ?? 0 })),
+      options: options.map((o) => ({
+        ...o,
+        name: o.name.trim(),
+        price: o.price ?? 0,
+        // One-pick groups take one of each; otherwise no more than the group allows
+        max_quantity: form.multiple ? Math.min(o.max_quantity ?? 1, form.max ?? Infinity) : 1,
+        // "All except" nobody is the same as all products
+        show_on: o.show_on === 'except' && !optionProducts(o).length ? 'all' : o.show_on,
+        product_ids: o.show_on === 'all' ? [] : optionProducts(o)
+      })),
       product_ids: form.product_ids
     }
     const res = item
@@ -280,7 +325,9 @@ async function toggleAvailable(option: ModifierGroup['options'][number]) {
                 v-tooltip.top="o.available ? 'Mark sold out' : 'Mark available'"
                 @click="toggleAvailable(o)"
               >
-                {{ o.name }}<span v-if="o.price" class="text-surface-400"> +{{ formatCurrency(o.price) }}</span>
+                {{ o.name }}<span v-if="o.price" class="text-surface-400"> +{{ formatCurrency(o.price) }}</span
+                ><span v-if="o.max_quantity > 1" class="text-surface-400"> · up to {{ o.max_quantity }}×</span
+                ><span v-if="showOnText(o)" class="text-surface-400"> · {{ showOnText(o) }}</span>
               </button>
             </div>
             <div class="mt-1.5 truncate text-xs text-surface-500">
@@ -344,59 +391,119 @@ async function toggleAvailable(option: ModifierGroup['options'][number]) {
         <div class="flex flex-col gap-2">
           <div class="flex items-center justify-between">
             <span class="text-sm font-medium">Options</span>
-            <span class="text-xs text-surface-400">Price is added to the item. Leave 0 for free choices.</span>
+            <span class="text-xs text-surface-400">
+              Price is added to the item. Leave 0 for free choices.<template v-if="editor.form.multiple"> Max: how many one item can have.</template>
+            </span>
           </div>
-          <div
-            v-for="(o, i) in editor.form.options"
-            :key="i"
-            class="flex flex-wrap items-center gap-2 rounded-xl border border-surface-200 p-2 sm:flex-nowrap dark:border-surface-700"
-          >
-            <InputText v-model="o.name" maxlength="60" placeholder="Option name" class="min-w-0 flex-1" :aria-label="`Option ${i + 1} name`" />
-            <InputNumber
-              v-model="o.price"
-              mode="currency"
-              currency="PHP"
-              locale="en-PH"
-              :min="0"
-              :max="1000000"
-              placeholder="+₱0.00"
-              class="w-32"
-              :input-class="'w-32'"
-              :aria-label="`Option ${i + 1} price`"
-            />
-            <Button
-              type="button"
-              :icon="o.is_default ? 'pi pi-star-fill' : 'pi pi-star'"
-              text
-              rounded
-              size="small"
-              :severity="o.is_default ? 'warn' : 'secondary'"
-              v-tooltip.top="o.is_default ? 'Pre-selected' : 'Pre-select this option'"
-              :aria-label="`Pre-select ${o.name || 'option'}`"
-              @click="toggleDefault(o)"
-            />
-            <Button
-              type="button"
-              :icon="o.available ? 'pi pi-check-circle' : 'pi pi-ban'"
-              text
-              rounded
-              size="small"
-              :severity="o.available ? 'success' : 'danger'"
-              v-tooltip.top="o.available ? 'Available (click for sold out)' : 'Sold out (click for available)'"
-              :aria-label="`${o.name || 'Option'} availability`"
-              @click="o.available = !o.available"
-            />
-            <Button
-              type="button"
-              icon="pi pi-times"
-              text
-              rounded
-              size="small"
-              severity="secondary"
-              :disabled="editor.form.options.length === 1"
-              :aria-label="`Remove ${o.name || 'option'}`"
-              @click="removeOption(i)"
-            />
+          <div v-for="(o, i) in editor.form.options" :key="i" class="flex flex-col gap-2 rounded-xl border border-surface-200 p-2 dark:border-surface-700">
+            <div class="flex flex-wrap items-center gap-2 sm:flex-nowrap">
+              <InputText v-model="o.name" maxlength="60" placeholder="Option name" class="min-w-0 flex-1" :aria-label="`Option ${i + 1} name`" />
+              <InputNumber
+                v-model="o.price"
+                mode="currency"
+                currency="PHP"
+                locale="en-PH"
+                :min="0"
+                :max="1000000"
+                placeholder="+₱0.00"
+                class="w-32"
+                :input-class="'w-32'"
+                :aria-label="`Option ${i + 1} price`"
+              />
+              <div v-if="editor.form.multiple" class="flex items-center gap-1" v-tooltip.top="'How many of this one item can have, e.g. 3 for 3× Extra rice'">
+                <InputNumber
+                  v-model="o.max_quantity"
+                  :min="1"
+                  :max="editor.form.max ?? 20"
+                  show-buttons
+                  button-layout="horizontal"
+                  class="w-24"
+                  :input-class="'!w-10 !px-1 text-center'"
+                  :aria-label="`Most ${o.name || 'option'} per item`"
+                >
+                  <template #incrementbuttonicon><i class="pi pi-plus text-[10px]" /></template>
+                  <template #decrementbuttonicon><i class="pi pi-minus text-[10px]" /></template>
+                </InputNumber>
+                <span class="text-xs text-surface-400">max</span>
+              </div>
+              <Button
+                type="button"
+                :icon="o.is_default ? 'pi pi-star-fill' : 'pi pi-star'"
+                text
+                rounded
+                size="small"
+                :severity="o.is_default ? 'warn' : 'secondary'"
+                v-tooltip.top="o.is_default ? 'Pre-selected' : 'Pre-select this option'"
+                :aria-label="`Pre-select ${o.name || 'option'}`"
+                @click="toggleDefault(o)"
+              />
+              <Button
+                type="button"
+                :icon="o.available ? 'pi pi-check-circle' : 'pi pi-ban'"
+                text
+                rounded
+                size="small"
+                :severity="o.available ? 'success' : 'danger'"
+                v-tooltip.top="o.available ? 'Available (click for sold out)' : 'Sold out (click for available)'"
+                :aria-label="`${o.name || 'Option'} availability`"
+                @click="o.available = !o.available"
+              />
+              <Button
+                type="button"
+                icon="pi pi-filter"
+                text
+                rounded
+                size="small"
+                :severity="o.show_on !== 'all' ? 'info' : 'secondary'"
+                v-tooltip.top="o.show_on !== 'all' ? `Shows ${showOnText({ show_on: o.show_on, product_ids: optionProducts(o) })}` : 'Show on some products only'"
+                :aria-label="`Which products show ${o.name || 'this option'}`"
+                :aria-expanded="showOnOpen.has(i)"
+                @click="toggleShowOn(i)"
+              />
+              <Button
+                type="button"
+                icon="pi pi-times"
+                text
+                rounded
+                size="small"
+                severity="secondary"
+                :disabled="editor.form.options.length === 1"
+                :aria-label="`Remove ${o.name || 'option'}`"
+                @click="removeOption(i)"
+              />
+            </div>
+            <div v-if="showOnOpen.has(i)" class="flex flex-col gap-2 rounded-lg bg-surface-50 p-2 dark:bg-surface-800/50">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="text-xs font-medium text-surface-500">Show {{ o.name.trim() || 'this option' }} on</span>
+                <SelectButton
+                  v-model="o.show_on"
+                  :options="SHOW_ON_CHOICES"
+                  option-label="label"
+                  option-value="value"
+                  :allow-empty="false"
+                  size="small"
+                  :aria-label="`Which products show ${o.name || 'this option'}`"
+                />
+              </div>
+              <template v-if="o.show_on !== 'all'">
+                <MultiSelect
+                  v-if="groupProductOptions.length"
+                  v-model="o.product_ids"
+                  :options="groupProductOptions"
+                  option-label="label"
+                  option-value="value"
+                  filter
+                  display="chip"
+                  :placeholder="o.show_on === 'only' ? 'Products that show it' : 'Products that don\'t show it'"
+                  :max-selected-labels="6"
+                  size="small"
+                  fluid
+                  :aria-label="o.show_on === 'only' ? `Products that show ${o.name || 'this option'}` : `Products that don't show ${o.name || 'this option'}`"
+                />
+                <p v-else class="text-xs text-surface-500">Choose the products that offer this group below first.</p>
+              </template>
+              <p v-else class="text-xs text-surface-500">Shows on every product that offers this group.</p>
+            </div>
           </div>
           <Button type="button" label="Add option" icon="pi pi-plus" text size="small" class="self-start" @click="addOption" />
         </div>
