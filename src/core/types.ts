@@ -20,11 +20,18 @@ export interface ModifierOption {
   ID: string
   name: string
   price: number
+  /** How many of it one item can have (1 = pick once) */
+  max_quantity: number
   /** Picked in advance */
   is_default: boolean
   /** false = sold out for now */
   available: boolean
+  /** Manage screen only: which of the group's products offer it ('all', 'only' product_ids, or 'except' product_ids) */
+  show_on?: ShowOn
+  product_ids?: string[]
 }
+
+export type ShowOn = 'all' | 'only' | 'except'
 
 /** Add-ons shared by products (size, sugar level, extra shot, toppings …) */
 export interface ModifierGroup {
@@ -43,7 +50,7 @@ export interface ModifierGroup {
 
 /** Add-ons and note picked for one cart line (register or online shop) */
 export interface LineExtras {
-  picks: { group: ModifierGroup; option: ModifierOption }[]
+  picks: { group: ModifierGroup; option: ModifierOption; quantity: number }[]
   note: string
 }
 
@@ -64,7 +71,10 @@ export interface AddableProduct {
 export interface PickedModifier {
   group: string
   name: string
+  /** Price of one */
   price: number
+  /** e.g. 3 for 3× Extra rice; missing on carts saved before quantities existed */
+  quantity?: number
 }
 
 /** A unit being edited (no ID yet when new) */
@@ -346,7 +356,7 @@ export interface CartItem {
   allow_decimal?: boolean
   /** Add-ons picked; price already includes them */
   modifiers?: PickedModifier[]
-  /** Option IDs sent to the server (register cart only) */
+  /** Option IDs sent to the server, an ID repeated once per extra (3× Extra rice = its ID 3 times) */
   modifier_ids?: string[]
   note?: string | null
 }
