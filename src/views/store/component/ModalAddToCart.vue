@@ -27,6 +27,7 @@ const needsForm = computed(() => byAmount.value || groups.value.length > 0)
 
 const selected = ref<Unit | null>(null)
 const quantity = ref<number | null>(1)
+/** Group ID → option IDs picked, an ID repeated once per extra piece (3× Extra rice) */
 const picked = ref<Record<string, string[]>>({})
 const note = ref('')
 const tried = ref(false)
@@ -43,7 +44,15 @@ watch(visible, (open) => {
   )
 })
 
-const isPicked = (group: ModifierGroup, option: ModifierOption) => !!picked.value[group.ID]?.includes(option.ID)
+const countOf = (group: ModifierGroup, option: ModifierOption) => (picked.value[group.ID] ?? []).filter((id) => id === option.ID).length
+const isPicked = (group: ModifierGroup, option: ModifierOption) => countOf(group, option) > 0
+/** Options that can be added more than once get a − / + stepper */
+const hasStepper = (option: ModifierOption) => (option.max_quantity ?? 1) > 1
+/** One more of this option still fits: under its own limit and the group's */
+const canAddMore = (group: ModifierGroup, option: ModifierOption) =>
+  option.available &&
+  countOf(group, option) < (option.max_quantity ?? 1) &&
+  (!group.max_select || (picked.value[group.ID]?.length ?? 0) < group.max_select)
 
 const toggle = (group: ModifierGroup, option: ModifierOption) => {
   if (!option.available) return
@@ -52,9 +61,20 @@ const toggle = (group: ModifierGroup, option: ModifierOption) => {
     picked.value[group.ID] = list.filter((id) => id !== option.ID)
   } else if (group.max_select === 1) {
     picked.value[group.ID] = [option.ID]
-  } else if (!group.max_select || list.length < group.max_select) {
+  } else if (canAddMore(group, option)) {
     picked.value[group.ID] = [...list, option.ID]
   }
+}
+
+const increase = (group: ModifierGroup, option: ModifierOption) => {
+  if (canAddMore(group, option)) picked.value[group.ID] = [...(picked.value[group.ID] ?? []), option.ID]
+}
+const decrease = (group: ModifierGroup, option: ModifierOption) => {
+  const list = [...(picked.value[group.ID] ?? [])]
+  const at = list.lastIndexOf(option.ID)
+  if (at < 0) return
+  list.splice(at, 1)
+  picked.value[group.ID] = list
 }
 
 /** Groups whose required picks are missing */
@@ -62,10 +82,10 @@ const missing = computed(() => groups.value.filter((g) => (picked.value[g.ID]?.l
 
 const picks = computed(() =>
   groups.value.flatMap((group) =>
-    group.options.filter((o) => isPicked(group, o)).map((option) => ({ group, option }))
+    group.options.filter((o) => isPicked(group, o)).map((option) => ({ group, option, quantity: countOf(group, option) }))
   )
 )
-const extraPrice = computed(() => roundMoney(picks.value.reduce((sum, p) => sum + p.option.price, 0)))
+const extraPrice = computed(() => roundMoney(picks.value.reduce((sum, p) => sum + p.option.price * p.quantity, 0)))
 const eachPrice = computed(() => roundMoney(Number(selected.value?.price ?? 0) + extraPrice.value))
 const lineTotal = computed(() => roundMoney(eachPrice.value * Number(quantity.value ?? 0)))
 
@@ -128,30 +148,60 @@ const unitHint = (unit: Unit) =>
           />
         </legend>
         <div class="flex flex-wrap gap-2">
-          <button
+          <div
             v-for="option in group.options"
             :key="option.ID"
-            type="button"
-            :disabled="!option.available"
-            :aria-pressed="isPicked(group, option)"
-            class="flex items-center gap-1.5 rounded-xl border px-3 py-2 text-sm transition focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50"
-            :class="
+            class="flex items-stretch rounded-xl border text-sm transition"
+            :class="[
               isPicked(group, option)
                 ? 'border-primary-500 bg-primary-50 font-medium text-primary-800 dark:bg-primary-500/15 dark:text-primary-100'
-                : 'border-surface-200 hover:border-primary-400 dark:border-surface-700'
-            "
-            @click="toggle(group, option)"
+                : 'border-surface-200 hover:border-primary-400 dark:border-surface-700',
+              { 'opacity-50': !option.available }
+            ]"
           >
-            <i
-              :class="[
-                group.max_select === 1 ? (isPicked(group, option) ? 'pi pi-circle-fill' : 'pi pi-circle') : isPicked(group, option) ? 'pi pi-check-square' : 'pi pi-stop',
-                'text-xs'
-              ]"
-            ></i>
-            <span :class="{ 'line-through': !option.available }">{{ option.name }}</span>
-            <span v-if="!option.available" class="text-xs text-red-500">Sold out</span>
-            <span v-else-if="option.price" class="text-xs text-surface-500 tabular-nums">+{{ formatCurrency(option.price) }}</span>
-          </button>
+            <button
+              type="button"
+              :disabled="!option.available"
+              :aria-pressed="isPicked(group, option)"
+              class="flex items-center gap-1.5 rounded-xl px-3 py-2 focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:outline-none disabled:cursor-not-allowed"
+              @click="toggle(group, option)"
+            >
+              <i
+                :class="[
+                  group.max_select === 1 ? (isPicked(group, option) ? 'pi pi-circle-fill' : 'pi pi-circle') : isPicked(group, option) ? 'pi pi-check-square' : 'pi pi-stop',
+                  'text-xs'
+                ]"
+              ></i>
+              <span :class="{ 'line-through': !option.available }">{{ option.name }}</span>
+              <span v-if="!option.available" class="text-xs text-red-500">Sold out</span>
+              <span v-else-if="option.price" class="text-xs text-surface-500 tabular-nums">+{{ formatCurrency(option.price) }}</span>
+            </button>
+            <div
+              v-if="hasStepper(option) && isPicked(group, option)"
+              class="flex items-center border-l border-primary-200 pr-1 dark:border-primary-500/30"
+              role="group"
+              :aria-label="`How many ${option.name}`"
+            >
+              <button
+                type="button"
+                class="grid size-8 place-items-center rounded-lg hover:bg-primary-100 focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:outline-none dark:hover:bg-primary-500/20"
+                :aria-label="`One less ${option.name}`"
+                @click="decrease(group, option)"
+              >
+                <i class="pi pi-minus text-[10px]"></i>
+              </button>
+              <span class="min-w-5 text-center tabular-nums" aria-live="polite">{{ countOf(group, option) }}</span>
+              <button
+                type="button"
+                class="grid size-8 place-items-center rounded-lg hover:bg-primary-100 focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-40 dark:hover:bg-primary-500/20"
+                :disabled="!canAddMore(group, option)"
+                :aria-label="`One more ${option.name}`"
+                @click="increase(group, option)"
+              >
+                <i class="pi pi-plus text-[10px]"></i>
+              </button>
+            </div>
+          </div>
         </div>
       </fieldset>
 
