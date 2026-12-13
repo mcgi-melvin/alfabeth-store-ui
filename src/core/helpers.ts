@@ -1,5 +1,5 @@
 import { useToast } from 'primevue/usetoast'
-import type { Severity } from '@/core/types'
+import type { LineExtras, PickedModifier, Severity } from '@/core/types'
 
 export const useToastService = () => {
   const toast = useToast()
@@ -129,6 +129,15 @@ export const resizeImage = (file: File, max = 600, quality = 0.8) =>
     img.src = url
   })
 
-/** Short text of a line's add-ons and note, e.g. "Large, Oat milk · no ice" */
-export const modifiersLabel = (modifiers?: { name: string }[] | null, note?: string | null) =>
-  [(modifiers ?? []).map((m) => m.name).join(', '), note ?? ''].filter(Boolean).join(' · ')
+/** Short text of a line's add-ons and note, e.g. "Large, Oat milk, 3× Extra rice · no ice" */
+export const modifiersLabel = (modifiers?: { name: string; quantity?: number }[] | null, note?: string | null) =>
+  [(modifiers ?? []).map((m) => ((m.quantity ?? 1) > 1 ? `${m.quantity}× ${m.name}` : m.name)).join(', '), note ?? '']
+    .filter(Boolean)
+    .join(' · ')
+
+/** Add-ons picked in the chooser → what a cart line keeps: the IDs sent to the server (one per piece), the sold copy and their total */
+export const linePicks = (picks: LineExtras['picks']) => ({
+  modifier_ids: picks.flatMap((p) => Array<string>(p.quantity).fill(p.option.ID)),
+  modifiers: picks.map((p): PickedModifier => ({ group: p.group.name, name: p.option.name, price: p.option.price, quantity: p.quantity })),
+  extra: roundMoney(picks.reduce((sum, p) => sum + p.option.price * p.quantity, 0))
+})
