@@ -7,7 +7,7 @@ import { ORDER_TYPE_LABELS } from '@/core/shopTypes'
 import { useStore } from '@/stores/store'
 import { useProduct } from '@/stores/product'
 import { useShop } from '@/stores/shop'
-import type { Product, ProductUnit, Transaction } from '@/core/types'
+import type { Product, ProductUnit, SaleCustomerResult, Transaction } from '@/core/types'
 import ProductCard from '@/views/store/component/ProductCard.vue'
 import CartPanel from '@/views/store/component/CartPanel.vue'
 import ModalAddToCart from '@/views/store/component/ModalAddToCart.vue'
@@ -24,7 +24,7 @@ const confirm = useConfirm(),
   searchInput = useTemplateRef<{ $el: HTMLInputElement }>('search'),
   addToCart = ref<{ visible: boolean; item: Product | null; unit: ProductUnit | null }>({ visible: false, item: null, unit: null }),
   addonStockOpen = ref(false),
-  finalized = ref<{ visible: boolean; transaction: Transaction | null }>({
+  finalized = ref<{ visible: boolean; transaction: Transaction | null; customer?: SaleCustomerResult | null }>({
     visible: false,
     transaction: null
   }),
@@ -145,7 +145,7 @@ const checkout = () => {
     async accept() {
       try {
         const res = await store.checkout()
-        finalized.value = { visible: true, transaction: res.transaction }
+        finalized.value = { visible: true, transaction: res.transaction, customer: res.customer }
         if (res.low_stock?.length)
           showToast('warn', 'Running low', res.low_stock.map((p) => `${p.name}: ${p.stock} left`).join(' · '))
         cartOpen.value = false
@@ -381,5 +381,6 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
   <ModalFinalizeTransaction
     v-model:visible="finalized.visible"
     :transaction="finalized.transaction"
+    :customer="finalized.customer"
   />
 </template>
