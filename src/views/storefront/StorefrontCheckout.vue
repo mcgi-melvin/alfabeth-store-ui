@@ -7,11 +7,13 @@ import { formatCurrency, modifiersLabel, productImageUrl, resizeImage, roundMone
 import { qrUrl } from '@/core/branding'
 import { formatWhen, isOpenAt, openStatus, timeSlots, useNow } from '@/core/hours'
 import { storeLineKey, useStorefront } from '@/stores/storefront'
+import { useCustomerAccount } from '@/stores/customerAccount'
 import type { Fulfillment, PaymentMethod, PublicOrder } from '@/core/types'
 
 const route = useRoute(),
   router = useRouter(),
   front = useStorefront(),
+  me = useCustomerAccount(),
   placing = ref(false),
   error = ref(''),
   form = ref({
@@ -29,7 +31,8 @@ const route = useRoute(),
     when: 'asap' as 'asap' | 'later',
     scheduled_for: null as string | null,
     payment_ref: '',
-    payment_proof: null as string | null
+    payment_proof: null as string | null,
+    marketing_opt_in: false
   }),
   now = useNow(),
   locating = ref(false),
@@ -39,6 +42,26 @@ const route = useRoute(),
 /* ---------- Details saved from an earlier order: shown as one line until the customer edits them ---------- */
 const editingContact = ref(!(form.value.customer_name && form.value.customer_phone))
 const editingAddress = ref(!form.value.address)
+
+/* ---------- Signed in to an account at this shop: their saved details ---------- */
+watch(
+  () => me.account?.profile,
+  (p) => {
+    if (!p) return
+    form.value.customer_name = p.name
+    form.value.customer_phone = p.phone
+    form.value.customer_email = p.email
+    if (p.address) {
+      form.value.address = p.address
+      form.value.landmark = p.landmark
+      if (p.delivery_zone) form.value.delivery_zone = p.delivery_zone
+      editingAddress.value = false
+    }
+    editingContact.value = false
+  },
+  { immediate: true }
+)
+const loyalty = computed(() => front.shop?.loyalty ?? null)
 
 /* ---------- Order summary ---------- */
 /** Folded on phones (it sits above the form there); always open on wide screens */
@@ -225,6 +248,7 @@ async function placeOrder() {
           longitude: form.value.longitude
         }),
         ...(form.value.payment_method === 'qr' && { qr_code: qr.value?.id, payment_ref: form.value.payment_ref, payment_proof: form.value.payment_proof }),
+        marketing_opt_in: form.value.marketing_opt_in,
         items: front.cart.map(({ product_id, unit_id, quantity, modifier_ids, note }) => ({
           product_id,
           unit_id,
@@ -232,7 +256,8 @@ async function placeOrder() {
           modifiers: modifier_ids ?? [],
           note: note ?? ''
         }))
-      }
+      },
+      me.headers()
     )
     const order = res.data.order
     // Remember contact details on this device to make the next order quicker
@@ -247,6 +272,7 @@ async function placeOrder() {
     }
     front.saveOrder({ token: order.token, number: order.number, slug: order.shop.slug, shop: order.shop.name, date: order.date_created })
     front.clear()
+    if (me.signedIn) me.refresh()
     if (res.data.checkout_url) {
       // Leave for PayMongo's payment page; it sends the customer back to the order page
       window.location.assign(res.data.checkout_url)
@@ -447,6 +473,21 @@ const bad = (field: string) => (problem.value === field ? '!border-red-500 !ring
             <span class="grid size-6 place-items-center rounded-full bg-primary text-xs text-primary-contrast">2</span>
             Your details
           </h2>
+          <RouterLink
+            v-if="!me.signedIn"
+            :to="{ name: 'shop-account', params: { slug: route.params.slug }, query: { next: 'checkout' } }"
+            class="flex items-center gap-3 rounded-xl border border-primary-200 bg-primary-50/60 px-3 py-2.5 text-sm hover:border-primary-400 dark:border-primary-500/30 dark:bg-primary-500/5"
+          >
+            <i :class="loyalty ? 'pi pi-gift' : 'pi pi-user'" class="text-primary"></i>
+            <span class="min-w-0 flex-1">
+              <template v-if="loyalty"><b>Collect a stamp for this order.</b> Sign in or make an account: {{ loyalty.stamps_needed }} stamps get you {{ loyalty.stamp_reward }}.</template>
+              <template v-else><b>Order faster next time.</b> Sign in to save your details and see your orders.</template>
+            </span>
+            <i class="pi pi-angle-right text-surface-400"></i>
+          </RouterLink>
+          <p v-else-if="loyalty" class="flex items-center gap-2 text-sm text-primary-700 dark:text-primary-300">
+            <i class="pi pi-gift"></i>You'll get a stamp when this order is completed ({{ me.account?.stamps ?? 0 }}/{{ loyalty.stamps_needed }} now).
+          </p>
           <div v-if="!editingContact" class="flex items-center gap-3 rounded-xl bg-surface-50 p-3 text-sm dark:bg-surface-800/60">
             <i class="pi pi-user text-primary"></i>
             <div class="min-w-0 flex-1">
@@ -497,6 +538,13 @@ const bad = (field: string) => (problem.value === field ? '!border-red-500 !ring
               </template>
             </div>
           </div>
+          <label v-if="!me.account?.profile.marketing_opt_in" class="flex items-start gap-2 text-sm">
+            <Checkbox v-model="form.marketing_opt_in" binary input-id="c_optin" />
+            <span>Email me offers and news from {{ front.shop?.name }}</span>
+          </label>
+          <p class="text-xs text-surface-500">
+            <i class="pi pi-shield mr-1"></i>Your details go only to {{ front.shop?.name }}, to handle this order and keep your customer record.
+          </p>
         </section>
 
         <!-- 3. Payment -->
