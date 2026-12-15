@@ -65,10 +65,11 @@ const percent = (used: number, max: number | null) => (max === null ? 0 : max ==
 const barClass = (used: number, max: number | null) =>
   max !== null && used >= max ? 'bg-red-500' : max !== null && used / Math.max(1, max) >= 0.8 ? 'bg-amber-500' : 'bg-primary'
 
-const FEATURES: { key: 'online_orders' | 'online_payments' | 'exports'; label: string }[] = [
+const FEATURES: { key: 'online_orders' | 'online_payments' | 'exports' | 'loyalty'; label: string }[] = [
   { key: 'online_orders', label: 'Online shop and orders' },
   { key: 'online_payments', label: 'GCash, Maya and card payments' },
-  { key: 'exports', label: 'Excel exports' }
+  { key: 'exports', label: 'Excel exports' },
+  { key: 'loyalty', label: 'Stamp card, rewards and customer emails' }
 ]
 
 const isCurrent = (plan: Plan) => current.value?.code === plan.code
