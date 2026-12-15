@@ -27,10 +27,11 @@ export function getErrorMessage(error: unknown, fallback = 'Something went wrong
 }
 
 const ApiService = {
-  get: <T = unknown>(endpoint: string, params?: Record<string, unknown>) =>
-    http.get<T>(endpoint, { params }),
-  post: <T = unknown>(endpoint: string, body: unknown = {}) => http.post<T>(endpoint, body),
-  put: <T = unknown>(endpoint: string, body: unknown = {}) => http.put<T>(endpoint, body),
+  /** headers: extra request headers (the storefront sends the customer's sign-in this way) */
+  get: <T = unknown>(endpoint: string, params?: Record<string, unknown>, headers?: Record<string, string>) =>
+    http.get<T>(endpoint, { params, headers }),
+  post: <T = unknown>(endpoint: string, body: unknown = {}, headers?: Record<string, string>) => http.post<T>(endpoint, body, { headers }),
+  put: <T = unknown>(endpoint: string, body: unknown = {}, headers?: Record<string, string>) => http.put<T>(endpoint, body, { headers }),
   delete: <T = unknown>(endpoint: string) => http.delete<T>(endpoint),
   /** Fetches a protected image or file as an object URL (revoke it when done) */
   objectUrl: async (endpoint: string) => URL.createObjectURL((await http.get<Blob>(endpoint, { responseType: 'blob' })).data),
