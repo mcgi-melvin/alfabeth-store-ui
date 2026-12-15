@@ -67,6 +67,8 @@ export const useStorefront = defineStore('useStorefront', () => {
     categories = ref<Pick<ProductCategory, 'ID' | 'name'>[]>([]),
     /** Best sellers (product IDs), most popular first */
     popular = ref<string[]>([]),
+    /** The owner's Featured row (product IDs), in their order */
+    featured = ref<string[]>([]),
     loading = ref(false),
     error = ref(''),
     cart = ref<StoreCartLine[]>([]),
@@ -90,7 +92,7 @@ export const useStorefront = defineStore('useStorefront', () => {
     try {
       const [s, c] = await Promise.all([
         ApiService.get<PublicShop>(`/public/shops/${encodeURIComponent(nextSlug)}`),
-        ApiService.get<{ products: CatalogProduct[]; categories: ProductCategory[]; popular?: string[] }>(
+        ApiService.get<{ products: CatalogProduct[]; categories: ProductCategory[]; popular?: string[]; featured?: string[] }>(
           `/public/shops/${encodeURIComponent(nextSlug)}/catalog`
         )
       ])
@@ -98,6 +100,7 @@ export const useStorefront = defineStore('useStorefront', () => {
       products.value = c.data.products ?? []
       categories.value = c.data.categories ?? []
       popular.value = c.data.popular ?? []
+      featured.value = c.data.featured ?? []
       // Drop cart lines for products, units or add-ons that disappeared; refresh names and prices
       cart.value = cart.value
         .map((line): StoreCartLine | null => {
@@ -278,6 +281,7 @@ export const useStorefront = defineStore('useStorefront', () => {
     products,
     categories,
     popular,
+    featured,
     loading,
     error,
     cart,
