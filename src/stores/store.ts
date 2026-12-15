@@ -2,7 +2,7 @@ import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 import ApiService from '@/core/ApiService'
 import { linePicks, roundMoney, roundQty, sumItems } from '@/core/helpers'
-import type { CartItem, DiscountHolder, LineExtras, OrderType, Product, ProductCategory, ProductUnit, Transaction } from '@/core/types'
+import type { CartItem, CustomerSummary, DiscountHolder, LineExtras, OrderType, Product, ProductCategory, ProductUnit, SaleCustomerResult, Transaction } from '@/core/types'
 import { saleTotals } from '@/core/discounts'
 import { registerProfile } from '@/core/shopTypes'
 import { useShop } from '@/stores/shop'
@@ -30,7 +30,9 @@ export const useStore = defineStore('useStore', () => {
     discountHolders = ref<DiscountHolder[]>([]),
     partySize = ref<number | null>(null),
     /** The line just added, highlighted in the cart so a scan can be checked at a glance */
-    lastAddedKey = ref<string | null>(null)
+    lastAddedKey = ref<string | null>(null),
+    /** The customer this sale is for (optional): their history and stamp card */
+    customer = ref<CustomerSummary | null>(null)
 
   const shop = useShop()
   /** How the register works for the current shop (shop type and onboarding details) */
@@ -157,6 +159,7 @@ export const useStore = defineStore('useStore', () => {
     lastAddedKey.value = null
     discountHolders.value = []
     partySize.value = null
+    customer.value = null
   }
 
   /** Drops everything loaded for the current shop (used when switching shops or signing out). */
@@ -171,7 +174,7 @@ export const useStore = defineStore('useStore', () => {
   }
 
   async function checkout() {
-    const res = await ApiService.post<{ message: string; transaction: Transaction; low_stock?: { name: string; stock: number }[] }>(
+    const res = await ApiService.post<{ message: string; transaction: Transaction; customer: SaleCustomerResult | null; low_stock?: { name: string; stock: number }[] }>(
       '/transaction',
       {
         amount_paid: paymentAmount.value,
@@ -179,6 +182,7 @@ export const useStore = defineStore('useStore', () => {
         table_no: activeOrderType.value === 'dine_in' ? tableNo.value || null : null,
         discount_holders: discountHolders.value,
         party_size: groupMeal.value && discountHolders.value.length ? (partySize.value ?? discountHolders.value.length) : null,
+        customer_id: customer.value?.ID ?? null,
         products: selectedProducts.value.map(({ product_id, unit_id, quantity, modifier_ids, note }) => ({
           product_id,
           unit_id,
@@ -209,6 +213,7 @@ export const useStore = defineStore('useStore', () => {
     orderType,
     tableNo,
     lastAddedKey,
+    customer,
     profile,
     activeOrderType,
     filteredProducts,
