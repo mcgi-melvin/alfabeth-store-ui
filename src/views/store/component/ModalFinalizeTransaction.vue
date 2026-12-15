@@ -4,10 +4,11 @@ import { useRouter } from 'vue-router'
 import { formatCurrency, roundMoney } from '@/core/helpers'
 import { discountTotal, servedLabel, transactionTotal } from '@/core/shopTypes'
 import { useStore } from '@/stores/store'
-import type { Transaction } from '@/core/types'
+import type { SaleCustomerResult, Transaction } from '@/core/types'
+import StampCard from '@/components/StampCard.vue'
 
 const visible = defineModel<boolean>('visible', { default: false })
-const props = defineProps<{ transaction: Transaction | null }>()
+const props = defineProps<{ transaction: Transaction | null; customer?: SaleCustomerResult | null }>()
 
 const store = useStore(),
   router = useRouter()
@@ -71,11 +72,23 @@ const printReceipt = () => {
             <dt class="text-surface-500">Cash received</dt>
             <dd class="font-medium tabular-nums">{{ formatCurrency(transaction.amount_paid) }}</dd>
           </div>
+          <div v-if="customer" class="flex justify-between">
+            <dt class="text-surface-500">Customer</dt>
+            <dd class="font-medium">{{ customer.name }}</dd>
+          </div>
           <div class="flex justify-between">
             <dt class="text-surface-500">Receipt</dt>
             <dd class="font-medium tabular-nums">#{{ transaction.receipt_no ?? '—' }}</dd>
           </div>
         </dl>
+
+        <div v-if="customer?.stamps_needed" class="mt-4 rounded-xl border border-surface-200 p-3 text-left dark:border-surface-700">
+          <p class="mb-2 text-sm font-medium">
+            <template v-if="customer.stamped"><i class="pi pi-check-circle mr-1 text-primary"></i>Stamp added for {{ customer.name.split(' ')[0] }}</template>
+            <template v-else>No stamp: this sale is under the minimum</template>
+          </p>
+          <StampCard :stamps="customer.stamps" :needed="customer.stamps_needed" :reward="customer.stamp_reward ?? 'the reward'" compact />
+        </div>
 
         <div class="mt-6 grid grid-cols-2 gap-2">
           <Button label="Print receipt" icon="pi pi-print" severity="secondary" outlined @click="printReceipt" />
