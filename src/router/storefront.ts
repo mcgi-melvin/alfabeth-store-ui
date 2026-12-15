@@ -19,12 +19,24 @@ export default [
         component: () => import('@/views/storefront/StorefrontCheckout.vue')
       },
       {
+        path: 'account',
+        name: 'shop-account',
+        meta: { public: true },
+        component: () => import('@/views/storefront/StorefrontAccount.vue')
+      },
+      {
         path: 'order/:token',
         name: 'shop-order',
         meta: { public: true },
         component: () => import('@/views/storefront/StorefrontOrder.vue')
       }
     ]
+  },
+  {
+    path: '/u/:token',
+    name: 'unsubscribe',
+    meta: { public: true },
+    component: () => import('@/views/storefront/UnsubscribePage.vue')
   },
   {
     path: '/r/:token',
