@@ -21,7 +21,7 @@ onMounted(load)
 
 const blank = () => ({
   code: '', name: '', description: '', price: 0, period_days: 30, max_products: null as number | null, max_staff: null as number | null,
-  online_orders: true, online_payments: false, exports: false, sort: 10
+  online_orders: true, online_payments: false, exports: false, loyalty: false, sort: 10
 })
 const form = reactive({ open: false, creating: false, saving: false, data: blank() })
 
@@ -51,7 +51,8 @@ const limit = (value: number | null, unit: string) => (value === null ? `Unlimit
 const FEATURES = [
   { key: 'online_orders', label: 'Online shop and orders' },
   { key: 'online_payments', label: 'Online payments (GCash, Maya, card)' },
-  { key: 'exports', label: 'Excel exports' }
+  { key: 'exports', label: 'Excel exports' },
+  { key: 'loyalty', label: 'Stamp card, rewards and customer emails' }
 ] as const
 </script>
 
