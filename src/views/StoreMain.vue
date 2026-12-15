@@ -103,6 +103,7 @@ const manageAll: NavItem[] = [
   { label: 'Products', icon: 'pi pi-box', to: { name: 'manage-products' }, roles: ['owner', 'manager'] },
   { label: 'Categories', icon: 'pi pi-tags', to: { name: 'manage-categories' }, roles: ['owner', 'manager'] },
   { label: 'Add-ons', icon: 'pi pi-sliders-h', to: { name: 'manage-modifiers' }, roles: ['owner', 'manager'] },
+  { label: 'Customers', icon: 'pi pi-id-card', to: { name: 'manage-customers' }, roles: ['owner', 'manager'] },
   { label: 'Reports', icon: 'pi pi-chart-bar', to: { name: 'manage-reports' }, roles: ['owner', 'manager'] },
   { label: 'Staff', icon: 'pi pi-users', to: { name: 'manage-staff' }, roles: ['owner', 'manager'] },
   { label: 'Plan', icon: 'pi pi-star', to: { name: 'manage-plan' }, roles: ['owner', 'manager'] },
