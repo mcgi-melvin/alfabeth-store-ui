@@ -5,14 +5,20 @@ import { useRoute, useRouter } from 'vue-router'
 import ColorModeToggle from '@/components/ColorModeToggle.vue'
 import { useStorefront } from '@/stores/storefront'
 import { openStatus, useNow } from '@/core/hours'
+import { useCustomerAccount } from '@/stores/customerAccount'
 
 const route = useRoute(),
   router = useRouter(),
-  front = useStorefront()
+  front = useStorefront(),
+  me = useCustomerAccount()
 
 watch(
   () => route.params.slug as string,
-  (slug) => slug && front.open(slug),
+  (slug) => {
+    if (!slug) return
+    front.open(slug)
+    me.open(slug)
+  },
   { immediate: true }
 )
 // Old link (the shop changed it): go to the same page under the current link
@@ -64,6 +70,17 @@ watch(
         </RouterLink>
         <div class="ml-auto flex items-center gap-1">
           <ColorModeToggle />
+          <RouterLink v-if="front.shop" :to="{ name: 'shop-account', params: { slug: route.params.slug } }">
+            <Button
+              :icon="me.signedIn ? undefined : 'pi pi-user'"
+              :label="me.signedIn ? (me.account?.profile.name ?? '?')[0]!.toUpperCase() : undefined"
+              :aria-label="me.signedIn ? 'Your account' : 'Sign in'"
+              v-tooltip.bottom="me.signedIn ? 'Your account' : 'Sign in'"
+              rounded
+              :text="!me.signedIn"
+              :severity="me.signedIn ? 'secondary' : 'secondary'"
+            />
+          </RouterLink>
           <RouterLink v-if="front.shop" :to="{ name: 'shop-checkout', params: { slug: route.params.slug } }">
             <Button icon="pi pi-shopping-bag" :label="front.count ? String(front.count) : undefined" :aria-label="`Cart, ${front.count} items`" rounded :outlined="!front.count" />
           </RouterLink>
