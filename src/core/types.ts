@@ -557,6 +557,8 @@ export interface PublicShop extends ShopContacts {
   hours: WeekHours | null
   prep_minutes: number
   order_ahead: boolean
+  /** Products listed under category headings (the owner's choice) */
+  menu_grouped?: boolean
   logo?: string | null
   accent?: string | null
   pickup_enabled: boolean
@@ -708,4 +710,30 @@ export interface SaleCustomerResult {
   stamps_needed: number | null
   stamp_reward: string | null
   rewards: CustomerReward[]
+}
+
+/** One product as the online menu editor sees it (GET /menu) */
+export interface MenuProduct {
+  ID: string
+  name: string
+  image: string | null
+  category_id: string | null
+  sort: number
+  featured_rank: number | null
+  online_hidden: boolean
+  price: number | null
+  unit: string | null
+  /** Sales in the last 30 days */
+  sales: number
+}
+export interface MenuCategory {
+  ID: string
+  name: string
+  sort: number
+  product_count: number
+}
+export interface OnlineMenu {
+  menu_grouped: boolean
+  categories: MenuCategory[]
+  products: MenuProduct[]
 }
