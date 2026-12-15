@@ -9,6 +9,7 @@ import { printShopPoster } from '@/core/poster'
 import HoursEditor from '@/components/HoursEditor.vue'
 import DeliveryZonesEditor from '@/components/DeliveryZonesEditor.vue'
 import QrCodesEditor from '@/components/QrCodesEditor.vue'
+import OnlineMenuEditor from '@/components/OnlineMenuEditor.vue'
 import { useShop } from '@/stores/shop'
 import type { Shop } from '@/core/types'
 import PlanNotice from '@/components/PlanNotice.vue'
@@ -51,6 +52,7 @@ const TABS = [
   { value: 'receipts', label: 'Receipts', icon: 'pi pi-receipt' },
   { value: 'branding', label: 'Branding', icon: 'pi pi-palette' },
   { value: 'online', label: 'Online ordering', icon: 'pi pi-globe' },
+  { value: 'menu', label: 'Online menu', icon: 'pi pi-list' },
   { value: 'hours', label: 'Hours', icon: 'pi pi-clock' },
   { value: 'payments', label: 'Payments', icon: 'pi pi-wallet' }
 ] as const
@@ -289,7 +291,7 @@ async function save() {
     <div class="mx-auto flex max-w-2xl flex-col gap-4">
       <header>
         <h1 class="text-2xl font-semibold tracking-tight">Shop settings</h1>
-        <p class="text-sm text-surface-500">Your shop details, receipts, branding, online ordering and payments.</p>
+        <p class="text-sm text-surface-500">Your shop details, receipts, branding, online ordering, menu and payments.</p>
       </header>
 
       <Tabs v-model:value="tab" scrollable>
@@ -574,6 +576,10 @@ async function save() {
               <Button type="submit" label="Change link" icon="pi pi-check" :disabled="!linkChanged" :loading="link.saving" />
             </div>
           </form>
+          </TabPanel>
+          <TabPanel value="menu" class="flex flex-col gap-4">
+            <!-- Loaded only when opened: it fetches the whole product list -->
+            <OnlineMenuEditor v-if="tab === 'menu'" :shop-url="storefrontUrl" />
           </TabPanel>
           <TabPanel value="hours" class="flex flex-col gap-4">
           <form class="panel flex flex-col gap-5 p-5" @submit.prevent="save">
