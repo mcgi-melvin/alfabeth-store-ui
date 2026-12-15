@@ -7,6 +7,7 @@ import type { OrderType } from '@/core/types'
 import { lineKey, useStore } from '@/stores/store'
 import { kindShort } from '@/core/discounts'
 import ModalDiscount from '@/views/store/component/ModalDiscount.vue'
+import CustomerPicker from '@/views/store/component/CustomerPicker.vue'
 
 defineProps<{ closable?: boolean }>()
 const emit = defineEmits<{ checkout: []; close: [] }>()
@@ -185,6 +186,7 @@ const exactPayment = () => (store.paymentAmount = store.total)
     </div>
 
     <footer class="space-y-4 border-t border-surface-200 bg-surface-50 px-5 py-4 dark:border-surface-800 dark:bg-surface-950/40">
+      <CustomerPicker />
       <button
         v-if="!store.discountHolders.length"
         type="button"
