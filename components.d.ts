@@ -36,6 +36,7 @@ declare module 'vue' {
     Menu: typeof import('primevue/menu')['default']
     Message: typeof import('primevue/message')['default']
     MultiSelect: typeof import('primevue/multiselect')['default']
+    OnlineMenuEditor: typeof import('./src/components/OnlineMenuEditor.vue')['default']
     OverlayBadge: typeof import('primevue/overlaybadge')['default']
     Password: typeof import('primevue/password')['default']
     PlanNotice: typeof import('./src/components/PlanNotice.vue')['default']
