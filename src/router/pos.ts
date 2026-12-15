@@ -45,6 +45,12 @@ export default [
         component: () => import('@/views/manage/ManageModifiers.vue')
       },
       {
+        path: 'manage/customers',
+        name: 'manage-customers',
+        meta: { title: 'Customers', roles: ['owner', 'manager'] },
+        component: () => import('@/views/manage/ManageCustomers.vue')
+      },
+      {
         path: 'manage/reports',
         name: 'manage-reports',
         meta: { title: 'Reports', roles: ['owner', 'manager'] },
