@@ -166,7 +166,7 @@ export interface Shop {
 
 /* ---------- Plans ---------- */
 
-export type PlanFeature = 'online_orders' | 'online_payments' | 'exports'
+export type PlanFeature = 'online_orders' | 'online_payments' | 'exports' | 'loyalty'
 
 export interface Plan {
   code: string
@@ -180,6 +180,8 @@ export interface Plan {
   online_orders: boolean
   online_payments: boolean
   exports: boolean
+  /** Stamp card, rewards and customer emails */
+  loyalty: boolean
 }
 
 export interface PlanPayment {
@@ -434,7 +436,7 @@ export interface StockMovement {
 export interface ActivityItem {
   ID: string
   action: string
-  entity: 'product' | 'category' | 'modifier' | 'shop' | 'user' | 'order' | 'export'
+  entity: 'product' | 'category' | 'modifier' | 'shop' | 'user' | 'order' | 'export' | 'customer'
   entity_id: string | null
   summary: string
   user_name: string | null
@@ -565,6 +567,8 @@ export interface PublicShop extends ShopContacts {
   online_payment: boolean
   /** The shop's payment QR codes; empty when QR payment is off */
   qr_codes: QrCode[]
+  /** The stamp card, when the shop runs one */
+  loyalty: PublicLoyalty | null
 }
 
 export interface CatalogProduct {
@@ -582,4 +586,126 @@ export interface CatalogProduct {
   /** Base units available, or null when the shop doesn't track this product's stock */
   stock: number | null
   low_stock: boolean
+}
+
+/* ---------- Customers and the stamp card ---------- */
+
+export interface PublicLoyalty {
+  stamps_needed: number
+  stamp_min_spend: number
+  stamp_reward: string
+  birthday_reward: string | null
+  welcome_reward: string | null
+}
+
+export interface LoyaltySettings {
+  enabled: boolean
+  /** The shop's plan includes rewards */
+  allowed: boolean
+  /** Running: enabled, allowed and a reward set */
+  active: boolean
+  stamps_needed: number
+  stamp_min_spend: number
+  stamp_reward: string
+  birthday_reward: string
+  welcome_reward: string
+  stamps_given_30?: number
+  rewards_given_30?: number
+}
+
+export type RewardType = 'stamps' | 'birthday' | 'welcome'
+export interface CustomerReward {
+  type: RewardType
+  reward: string
+}
+
+export interface CustomerSummary {
+  ID: string
+  name: string
+  phone: string
+  email: string | null
+  tags: string[]
+  stamps: number
+  birthday: string | null
+  has_account: boolean
+  marketing_opt_in: boolean
+  orders: number
+  spent: number
+  last_seen: string | null
+  date_created: string
+  /** Lookup results (register) */
+  rewards?: CustomerReward[]
+}
+
+export interface CustomerDetail extends CustomerSummary {
+  address: string | null
+  landmark: string | null
+  delivery_zone: string | null
+  note: string | null
+  first_seen: string
+  average: number
+  account_email: string | null
+}
+
+export interface LoyaltyEvent {
+  ID: string
+  type: 'earn' | 'adjust' | RewardType
+  stamps: number
+  reward: string | null
+  note: string | null
+  user_name: string | null
+  date_created: string
+}
+
+export interface CustomerHistory {
+  customer: CustomerDetail
+  top_items: { name: string; quantity: number; times: number }[]
+  sales: { ID: string; receipt_no: number | null; source: 'pos' | 'online'; date_created: string; total: number; lines: number }[]
+  open_orders: { ID: string; number: number; status: OrderStatus; fulfillment: Fulfillment; total: number; date_created: string }[]
+  events: LoyaltyEvent[]
+  rewards: CustomerReward[]
+  loyalty: LoyaltySettings
+}
+
+export interface Campaign {
+  ID: string
+  subject: string
+  audience: string
+  recipients: number
+  sent: number
+  status: 'sending' | 'sent' | 'stopped'
+  user_name: string | null
+  date_created: string
+}
+
+export type CampaignAudience = { who: 'all' | 'inactive' | 'tag' | 'birthday' | 'new' | 'regulars'; days?: number; tag?: string }
+
+/** A customer's own account on a shop's page */
+export interface CustomerAccount {
+  profile: {
+    name: string
+    phone: string
+    email: string
+    address: string
+    landmark: string
+    delivery_zone: string
+    birthday: string | null
+    marketing_opt_in: boolean
+  }
+  stamps: number
+  loyalty: PublicLoyalty | null
+  rewards: CustomerReward[]
+  orders: { number: number; token: string; status: OrderStatus; fulfillment: Fulfillment; total: number; date_created: string; items: OrderItem[] }[]
+  receipts: { token: string; receipt_no: number | null; total: number; date_created: string }[]
+}
+
+/** The stamp card after a register sale */
+export interface SaleCustomerResult {
+  ID: string
+  name: string
+  stamps: number
+  stamped: number
+  stamps_needed: number | null
+  stamp_reward: string | null
+  rewards: CustomerReward[]
 }
