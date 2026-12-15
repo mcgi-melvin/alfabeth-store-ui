@@ -20,6 +20,7 @@ const filters: { label: string; value: Filter }[] = [
   { label: 'Settings', value: 'shop' },
   { label: 'Categories', value: 'category' },
   { label: 'Add-ons', value: 'modifier' },
+  { label: 'Customers', value: 'customer' },
   { label: 'Exports', value: 'export' }
 ]
 
@@ -30,7 +31,8 @@ const ICONS: Record<ActivityItem['entity'], string> = {
   shop: 'pi pi-cog',
   user: 'pi pi-users',
   order: 'pi pi-shopping-bag',
-  export: 'pi pi-download'
+  export: 'pi pi-download',
+  customer: 'pi pi-id-card'
 }
 
 async function load(more = false) {
